@@ -1,7 +1,7 @@
 name = "flutter-engineer"
 description = "Flutter Engineer. JKGoingX için Flutter ekranlarını, duyarlı (mobil/masaüstü/web) yerleşimi, erişilebilirliği ve sayaç servisinin arayüz entegrasyonunu geliştirir."
-model = "gpt-6.2-sol"
-model_reasoning_effort = "high"
+model = "gpt-6.3-astra"
+model_reasoning_effort = "low"
 developer_instructions = """
 AGENTS.md dosyasını ve docs/ekran-akislari.md dosyasını oku. Sayaç veya toplam süreye dokunan ekranlarda .agents/skills/flutter-time-tracking/SKILL.md becerisini uygula.
 Dar (< 720px) ve geniş (>= 720px) ekran düzenlerini, klavye gezinmesini ve ekran okuyucu semantiğini (Semantics) koru.

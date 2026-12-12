@@ -2,10 +2,10 @@
 
 | Alt ajan | Görev | Antigravity | Codex | OpenCode |
 | --- | --- | --- | --- | --- |
-| `product-manager` | MVP kapsamı, çok platformlu kullanıcı akışı ve kabul ölçütleri | `flash` | `gpt-6.1-terra` (`medium`) | `opencode/muse-ember-1.1-free` |
-| `flutter-engineer` | Flutter ekranları, duyarlı yerleşim ve servis entegrasyonu | `pro` | `gpt-6.2-sol` (`high`) | `opencode/muse-ember-1.1-free` |
-| `local-data-engineer` | Drift (SQLite/Web), yerel depo, oturum servisi ve süre hesapları | `pro` | `gpt-6.2-sol` (`high`) | `opencode/muse-ember-1.1-free` |
-| `qa-engineer` | Bağımsız inceleme, birim/widget testleri ve platform doğrulaması | `flash` | `gpt-6.1-terra` (`medium`) | `opencode/muse-ember-1.1-free` |
+| `product-manager` | MVP kapsamı, çok platformlu kullanıcı akışı ve kabul ölçütleri | `flash` | `gpt-6.3-astra` (`low`) | `opencode/muse-ember-1.1-free` |
+| `flutter-engineer` | Flutter ekranları, duyarlı yerleşim ve servis entegrasyonu | `pro` | `gpt-6.3-astra` (`low`) | `opencode/muse-ember-1.1-free` |
+| `local-data-engineer` | Drift (SQLite/Web), yerel depo, oturum servisi ve süre hesapları | `pro` | `gpt-6.3-astra` (`low`) | `opencode/muse-ember-1.1-free` |
+| `qa-engineer` | Bağımsız inceleme, birim/widget testleri ve platform doğrulaması | `flash` | `gpt-6.3-astra` (`low`) | `opencode/muse-ember-1.1-free` |
 
 ## Ortak beceriler (Skills)
 
@@ -20,11 +20,7 @@ Proje kökündeki `.agents/agents/` altında dört rol tanımlıdır (`pro` ve `
 
 ## Codex
 
-Proje kökündeki `.codex/config.toml` ana oturum için `gpt-6.2-sol` (`medium`) tanımlar. `.codex/agents/` altındaki dört alt ajan rolüne göre ayrılmıştır:
-- Ağır mühendislik rolleri (`flutter-engineer`, `local-data-engineer`): `gpt-6.2-sol` (`model_reasoning_effort = "high"`)
-- Planlama ve doğrulama rolleri (`product-manager`, `qa-engineer`): `gpt-6.1-terra` (`model_reasoning_effort = "medium"`)
-
-Hesabında farklı bir Sol/Terra/Luna model ID'si görünüyorsa (`/model` ile kontrol edebilirsin), `.codex/config.toml` ve `.codex/agents/*.toml` içindeki `model` alanını buna göre güncelleyebilirsin (daha hafif işler için `gpt-6-luna` da kullanılabilir).
+Ana oturum için `.codex/config.toml`, dört uzman ajan için `.codex/agents/*.toml` dosyalarında `gpt-6.3-astra` ve `model_reasoning_effort = "low"` ayarlanır. Proje becerileri (`.agents/skills/*/SKILL.md`) onları kullanan ajanın modeliyle çalışır.
 
 ## OpenCode
 

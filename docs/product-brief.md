@@ -1,0 +1,39 @@
+# Ürün özeti · JKGoingX
+
+**Çalışma adı** JKGoingX  
+**Platformlar** Web · Linux · macOS · Windows · iOS · Android  
+**Teknoloji** Flutter (Dart) · **İlk sürüm** Çevrimdışı MVP
+
+## Ürün vaadi
+
+“Bugün çizime yalnızca 15 dakika ayırdım. Ama eskiz defterim üzerinde toplam 6 saat 40 dakika çalışmışım.”
+
+JKGoingX (*Just Keep Going — Cross-Platform*), kişinin bir işe döndüğünde önceki emeğini görmesini sağlar. Kullanıcı bir görev seçer, çalışırken süreyi başlatır ve işi bıraktığında durdurur. Her oturum aynı görevin toplamına eklenir. Motivasyon varsayımımız, küçük çalışmaların biriktiğini görmenin o işe yeniden başlamayı kolaylaştırmasıdır.
+
+## Kimin için?
+
+Bir beceriye veya kişisel projeye birkaç hafta boyunca kısa oturumlarla dönen ve “Buna şimdiye kadar kaç saat verdim?” sorusuna cevap arayan, telefonunda ya da bilgisayarında aynı sade deneyimi isteyen kişiler için. Örneğin çizim öğrenen biri **Çizim** konusunun altında **Eskiz defteri** ve **Portre çalışması** görevlerini ayrı ayrı takip eder. Bu görevler tekrar tekrar çalışılabilen işlerdir.
+
+## İlk kullanımda alınacak değer
+
+Kullanıcı ilk görevini yalnızca adını yazarak oluşturabilir. Konu seçmek isteğe bağlıdır. İlk oturumu durdurduğu anda hem az önceki katkısını hem de güncel toplamı görür. Ertesi gün uygulamayı açtığında bu toplam görev adının yanında onu karşılar.
+
+## MVP özellikleri
+
+| Özellik | Kullanıcının göreceği davranış |
+| --- | --- |
+| Görev ve konu | Görev oluşturur, adını değiştirir ve isterse bir konu altında toplar. Konu başlığında o konudaki görevlerin toplam süresini görür. |
+| Tek dokunuşla / tıkla takip | Görev satırından sayacı başlatır veya durdurur. Aynı anda tek görevde çalışabilir. Ekran kilitlense, sekme kapansa veya uygulama yeniden açılsa da geçen zaman hesaba katılır. |
+| Toplam süre | Görev listesinde toplam süreyi, görev detayında bu toplamı oluşturan oturumları görür. Devam eden oturum da canlı toplama dahildir. |
+| Oturum düzeltme | Sayacı açık unuttuğunda devam eden veya bitmiş oturumun başlangıç ve bitişini düzeltebilir, yanlış kaydı onay vererek silebilir. Toplamlar yeniden hesaplanır. |
+| Görevi tamamlama | Tamamladığı işi ayrı listede bulur, emeğini görmeye devam eder ve isterse yeniden açar. |
+| Görevi silme | Görev ayrıntılarından silebilir. Onay verildiğinde görev ve ona ait oturumlar kalıcı olarak kaldırılır. |
+| Cihazda saklama | Hesap açmadan ve çevrimdışı kullanır. Kayıtlar yalnızca uygulamanın çalıştığı bu cihazda (web'de ilgili tarayıcı profilinde) yerel olarak tutulur. |
+
+**Kapsam sınırı.** Planlama takvimi, alt görev, Pomodoro, seri, rozet, bildirim, ekip kullanımı, dışa aktarma, sistem tepsisi / Live Activity eklentileri ve cihazlar arası eşitleme sonraki sürümlere bırakılır.
+
+## Pilot sürümde başarı ölçütü
+
+Beş hedef kullanıcıyla (mobil ve masaüstü/web karışık) bir haftalık pilot önerilir. İlk görüşmede en az dört kişinin yardım almadan bir görev oluşturup oturumu kaydetmesi ve görev toplamını doğru söylemesi hedeflenir. Hafta sonunda en az üç kişinin aynı göreve farklı bir günde dönmüş olması ve toplamı görmenin bu kararda nasıl bir rol oynadığını anlatabilmesi, motivasyon varsayımını değerlendirmeye yarar. Ölçüm gönüllü görüşmeyle yapılır. Uygulama kullanım verisi göndermez.
+
+[Ekranlar ve etkileşimler](ekran-akislari.md) · [Sistem tasarımı ve sürüm kontrolleri](sistem-tasarimi.md) · [Ajan kurulumu](ajan-kurulumu.md)

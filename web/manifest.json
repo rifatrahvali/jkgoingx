@@ -1,11 +1,11 @@
 {
-    "name": "jkgoingx",
-    "short_name": "jkgoingx",
+    "name": "JKGoingX",
+    "short_name": "JKGoingX",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "background_color": "#FAF9F6",
+    "theme_color": "#FAF9F6",
+    "description": "Görevlerine ayırdığın toplam süreyi takip et.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

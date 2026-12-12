@@ -30,7 +30,13 @@ Kullanıcı ilk görevini yalnızca adını yazarak oluşturabilir. Konu seçmek
 | Görevi silme | Görev ayrıntılarından silebilir. Onay verildiğinde görev ve ona ait oturumlar kalıcı olarak kaldırılır. |
 | Cihazda saklama | Hesap açmadan ve çevrimdışı kullanır. Kayıtlar yalnızca uygulamanın çalıştığı bu cihazda (web'de ilgili tarayıcı profilinde) yerel olarak tutulur. |
 
-**Kapsam sınırı.** Planlama takvimi, alt görev, Pomodoro, seri, rozet, bildirim, ekip kullanımı, dışa aktarma, sistem tepsisi / Live Activity eklentileri ve cihazlar arası eşitleme sonraki sürümlere bırakılır.
+## Ürün odağı ve sonraki adımlar
+
+JKGoingX’in temel sorusu “Bu işe bugüne kadar toplam ne kadar zaman ayırdım?” Kullanıcı oturumun ne zaman başlayıp biteceğine kendisi karar verir. Pomodoro ürün planında yer almıyor.
+
+- **Planlanan geliştirmeler** çoklu dil desteği, kullanıcının kendi verilerini dışa aktarabilmesi, widget ve Live Activity desteğidir. Bunlar için henüz bir teslim sırası belirlenmedi.
+- **Şimdilik bekleyenler** istatistik ve grafik ekranları, kullanıcı hesabı ve bulut senkronizasyonudur. Uygulama hesap gerektirmeden çalışır ve kayıtları cihazda tutar.
+- **MVP dışında kalan diğer özellikler** planlama takvimi, alt görevler, seriler, rozetler, bildirimler, ekip kullanımı ve sistem tepsisi entegrasyonudur.
 
 ## Pilot sürümde başarı ölçütü
 

@@ -16,11 +16,7 @@ enum _HomeTab { active, completed }
 
 /// Primary screen adapting between single-column mobile and wide master-detail layouts.
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({
-    super.key,
-    required this.service,
-    required this.clock,
-  });
+  const HomeScreen({super.key, required this.service, required this.clock});
 
   final TimeTrackingService service;
   final Clock clock;
@@ -68,7 +64,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    final visible = state == AppLifecycleState.resumed ||
+    final visible =
+        state == AppLifecycleState.resumed ||
         state == AppLifecycleState.inactive;
     if (_isAppVisible == visible) return;
     _isAppVisible = visible;
@@ -112,12 +109,18 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _openCreateTaskDialog() async {
-    await showCreateTaskDialog(
+    final task = await showCreateTaskDialog(
       context: context,
       service: widget.service,
       topics: _latestTopics,
       isFirstTask: _latestTasks.isEmpty,
     );
+    if (mounted && task != null && _selectedTab == _HomeTab.completed) {
+      setState(() {
+        _selectedTab = _HomeTab.active;
+        _selectedTaskId = null;
+      });
+    }
   }
 
   TaskSummary? _findRunningTask(List<TaskSummary> tasks) {
@@ -156,7 +159,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         if (error.code == TimeTrackingErrorCode.activeSessionExists &&
             mounted) {
           final currentActive = _findRunningTask(_latestTasks);
-          if (currentActive != null && currentActive.task.id != target.task.id) {
+          if (currentActive != null &&
+              currentActive.task.id != target.task.id) {
             await _promptAndSwitch(currentActive, target);
           } else {
             _showSnackBar(error.message);
@@ -224,8 +228,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     required List<Topic> topics,
     required DateTime nowUtc,
   }) {
-    final activeTasks =
-        allTasks.where((summary) => !summary.task.isCompleted).toList();
+    final activeTasks = allTasks
+        .where((summary) => !summary.task.isCompleted)
+        .toList();
     if (activeTasks.isEmpty) {
       return const [];
     }
@@ -289,9 +294,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _isRouteCurrent = ModalRoute.of(context)?.isCurrent ?? true;
 
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('JKGoingX'),
-      ),
       body: SafeArea(
         child: StreamBuilder<List<Topic>>(
           stream: _topicsStream,
@@ -324,10 +326,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 _anyRunning = allTasks.any((summary) => summary.isRunning);
                 _syncTicker();
 
-                final selectedExists = _selectedTaskId != null &&
+                final selectedExists =
+                    _selectedTaskId != null &&
                     allTasks.any((s) => s.task.id == _selectedTaskId);
-                final effectiveSelectedId =
-                    selectedExists ? _selectedTaskId : null;
+                final effectiveSelectedId = selectedExists
+                    ? _selectedTaskId
+                    : null;
 
                 return LayoutBuilder(
                   builder: (context, constraints) {
@@ -346,8 +350,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       return listPane;
                     }
 
-                    final leftWidth =
-                        (constraints.maxWidth * 0.42).clamp(320.0, 440.0);
+                    final leftWidth = (constraints.maxWidth * 0.42).clamp(
+                      320.0,
+                      440.0,
+                    );
 
                     return Row(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -391,77 +397,35 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     required String? selectedTaskId,
   }) {
     final nowUtc = widget.clock.nowUtc();
-    final activeTasks =
-        allTasks.where((summary) => !summary.task.isCompleted).toList();
-    final completedTasks = allTasks
-        .where((summary) => summary.task.isCompleted)
-        .toList()
-      ..sort((a, b) {
-        final bTime = b.task.completedAtUtc ?? b.task.createdAtUtc;
-        final aTime = a.task.completedAtUtc ?? a.task.createdAtUtc;
-        return bTime.compareTo(aTime);
-      });
+    final activeTasks = allTasks
+        .where((summary) => !summary.task.isCompleted)
+        .toList();
+    final completedTasks =
+        allTasks.where((summary) => summary.task.isCompleted).toList()
+          ..sort((a, b) {
+            final bTime = b.task.completedAtUtc ?? b.task.createdAtUtc;
+            final aTime = a.task.completedAtUtc ?? a.task.createdAtUtc;
+            return bTime.compareTo(aTime);
+          });
 
-    final showToolbarAddButton =
-        _selectedTab == _HomeTab.active && activeTasks.isNotEmpty;
-
+    final toolbar = _TaskToolbar(
+      selectedTab: _selectedTab,
+      onAdd: _openCreateTaskDialog,
+      onSelect: (tab) {
+        if (tab == _selectedTab) return;
+        setState(() {
+          _selectedTab = tab;
+          final visible = tab == _HomeTab.active ? activeTasks : completedTasks;
+          if (!visible.any((item) => item.task.id == _selectedTaskId)) {
+            _selectedTaskId = null;
+          }
+        });
+      },
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-          child: Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  ChoiceChip(
-                    label: const Text('Görevlerim'),
-                    selected: _selectedTab == _HomeTab.active,
-                    onSelected: (_) {
-                      setState(() {
-                        _selectedTab = _HomeTab.active;
-                        if (_selectedTaskId != null &&
-                            !activeTasks.any(
-                              (s) => s.task.id == _selectedTaskId,
-                            )) {
-                          _selectedTaskId = null;
-                        }
-                      });
-                    },
-                  ),
-                  ChoiceChip(
-                    label: const Text('Tamamlananlar'),
-                    selected: _selectedTab == _HomeTab.completed,
-                    onSelected: (_) {
-                      setState(() {
-                        _selectedTab = _HomeTab.completed;
-                        if (_selectedTaskId != null &&
-                            !completedTasks.any(
-                              (s) => s.task.id == _selectedTaskId,
-                            )) {
-                          _selectedTaskId = null;
-                        }
-                      });
-                    },
-                  ),
-                ],
-              ),
-              if (showToolbarAddButton)
-                FilledButton.icon(
-                  onPressed: _openCreateTaskDialog,
-                  icon: const Icon(Icons.add),
-                  label: const Text('Görev ekle'),
-                ),
-            ],
-          ),
-        ),
-        const Divider(height: 1),
+        if (isWide) toolbar,
         Expanded(
           child: _selectedTab == _HomeTab.active
               ? _buildActiveTabBody(
@@ -481,6 +445,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   selectedTaskId: selectedTaskId,
                 ),
         ),
+        if (!isWide) toolbar,
       ],
     );
   }
@@ -501,9 +466,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         title: 'Neye vakit ayırıyorsun?',
         subtitle: hasAnyTasks
             ? 'Etkin görevin yok. Yeni bir görev ekleyebilir veya '
-                'Tamamlananlar sekmesine bakabilirsin.'
+                  'Biten sekmesine bakabilirsin.'
             : 'Bir görev ekle, çalışırken sayacı başlat. '
-                'Biriken süreni her dönüşte gör.',
+                  'Biriken süreni her dönüşte gör.',
         actionLabel: hasAnyTasks ? 'Görev ekle' : 'İlk görevini ekle',
         onAction: _openCreateTaskDialog,
       );
@@ -516,17 +481,19 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+      padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
       children: [
         for (var i = 0; i < groups.length; i++) ...[
           if (i > 0) const SizedBox(height: 20),
-          _TopicGroupHeader(
-            key: ValueKey('group_${groups[i].id}'),
-            title: groups[i].title,
-            totalDuration: groups[i].totalDuration,
-          ),
-          const SizedBox(height: 8),
+          if (groups.length > 1 || groups[i].id != '_unassigned')
+            _TopicGroupHeader(
+              key: ValueKey('group_${groups[i].id}'),
+              title: groups[i].title,
+              totalDuration: groups[i].totalDuration,
+            ),
           for (final summary in groups[i].tasks) ...[
+            if (summary != groups[i].tasks.first)
+              const Divider(height: 1, thickness: 0.5),
             TaskListItem(
               key: ValueKey('task_${summary.task.id}'),
               summary: summary,
@@ -536,7 +503,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               onOpenDetail: () => _openTaskDetail(summary, isWide),
               onToggleTimer: () => _handleToggleTimer(summary),
             ),
-            const SizedBox(height: 8),
           ],
         ],
       ],
@@ -553,16 +519,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (completedTasks.isEmpty) {
       return const _EmptyStateView(
         icon: Icons.check_circle_outline,
-        title: 'Henüz tamamlanan görev yok',
-        subtitle:
-            'Tamamladığın görevler toplam süreleri ve oturum geçmişleriyle burada görünür.',
+        title: 'Tamamlanan görev yok',
+        subtitle: 'Tamamladığın görevler burada birikir.',
       );
     }
 
     return ListView.separated(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+      padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
       itemCount: completedTasks.length,
-      separatorBuilder: (_, _) => const SizedBox(height: 8),
+      separatorBuilder: (_, _) => const Divider(height: 1, thickness: 0.5),
       itemBuilder: (context, index) {
         final summary = completedTasks[index];
         return TaskListItem(
@@ -574,6 +539,125 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           onOpenDetail: () => _openTaskDetail(summary, isWide),
         );
       },
+    );
+  }
+}
+
+class _TaskToolbar extends StatelessWidget {
+  const _TaskToolbar({
+    required this.selectedTab,
+    required this.onSelect,
+    required this.onAdd,
+  });
+
+  final _HomeTab selectedTab;
+  final ValueChanged<_HomeTab> onSelect;
+  final VoidCallback onAdd;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final isDark = colors.brightness == Brightness.dark;
+    final shadow = [
+      BoxShadow(
+        color: Colors.black.withValues(alpha: isDark ? 0.28 : 0.07),
+        blurRadius: 20,
+        offset: const Offset(0, 6),
+      ),
+    ];
+
+    Widget tab(_HomeTab value, String title, IconData icon) {
+      final selected = selectedTab == value;
+      return Expanded(
+        child: Semantics(
+          selected: selected,
+          child: TextButton(
+            onPressed: () => onSelect(value),
+            style: TextButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+              minimumSize: const Size(0, 44),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              foregroundColor: selected
+                  ? colors.onSurface
+                  : colors.onSurfaceVariant,
+              backgroundColor: selected
+                  ? (isDark ? colors.surfaceContainerHighest : Colors.white)
+                  : null,
+              shape: const StadiumBorder(),
+            ),
+            child: Wrap(
+              alignment: WrapAlignment.center,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 6,
+              children: [
+                Icon(icon, size: 17),
+                Text(
+                  title,
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 292),
+          child: Row(
+            children: [
+              Expanded(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: colors.surfaceContainerHigh,
+                    borderRadius: BorderRadius.circular(60),
+                    boxShadow: shadow,
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.all(4),
+                    child: Row(
+                      children: [
+                        tab(_HomeTab.active, 'Aktif', Icons.schedule),
+                        tab(
+                          _HomeTab.completed,
+                          'Biten',
+                          Icons.check_circle_outline,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  boxShadow: shadow,
+                ),
+                child: IconButton.filled(
+                  onPressed: onAdd,
+                  tooltip: 'Görev ekle',
+                  icon: const Icon(Icons.add),
+                  style: IconButton.styleFrom(
+                    fixedSize: const Size.square(52),
+                    foregroundColor: colors.onSurface,
+                    backgroundColor: Color.alphaBlend(
+                      const Color(0x29FF9E5E),
+                      colors.surfaceContainerHigh,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
@@ -628,10 +712,7 @@ class _TopicGroupHeader extends StatelessWidget {
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 8,
-                  vertical: 2,
-                ),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                 decoration: BoxDecoration(
                   color: colorScheme.surfaceContainerHighest,
                   borderRadius: BorderRadius.circular(999),
@@ -687,11 +768,7 @@ class _EmptyStateView extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(
-                icon,
-                size: 48,
-                color: colorScheme.primary,
-              ),
+              Icon(icon, size: 48, color: colorScheme.primary),
               const SizedBox(height: 16),
               Text(
                 title,

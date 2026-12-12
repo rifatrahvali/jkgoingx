@@ -23,77 +23,36 @@ class TimerActionButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    final semanticLabel =
-        isRunning ? '$taskName, sayacı durdur' : '$taskName, sayacı başlat';
+    final semanticLabel = isRunning
+        ? '$taskName, sayacı durdur'
+        : '$taskName, sayacı başlat';
     final labelText = isRunning ? 'Durdur' : 'Başlat';
 
     final Widget label = Semantics(
       label: semanticLabel,
-      child: ExcludeSemantics(
-        child: Text(labelText),
-      ),
+      child: ExcludeSemantics(child: Text(labelText)),
     );
 
-    final style = isRunning
-        ? FilledButton.styleFrom(
-            backgroundColor: colorScheme.error,
-            foregroundColor: colorScheme.onError,
-            minimumSize: Size(expand ? double.infinity : 0, 44),
-          )
-        : FilledButton.styleFrom(
-            backgroundColor: colorScheme.secondaryContainer,
-            foregroundColor: colorScheme.onSecondaryContainer,
-            minimumSize: Size(expand ? double.infinity : 0, 44),
-          );
+    final style = FilledButton.styleFrom(
+      minimumSize: Size(expand ? double.infinity : 0, expand ? 48 : 38),
+      backgroundColor: colorScheme.surfaceContainerHigh,
+      foregroundColor: colorScheme.onSurface,
+      iconColor: colorScheme.onSurface,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      shape: const StadiumBorder(),
+      textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
+    );
 
     return FilledButton.icon(
       onPressed: isBusy ? null : onPressed,
       style: style,
-      icon: Icon(isRunning ? Icons.stop : Icons.play_arrow),
+      icon: Icon(isRunning ? Icons.stop : Icons.play_arrow, size: 18),
       label: label,
     );
   }
 }
 
-/// Visual and textual indicator for a currently running session.
-class RunningStatusBadge extends StatelessWidget {
-  const RunningStatusBadge({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final textTheme = Theme.of(context).textTheme;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      decoration: BoxDecoration(
-        color: colorScheme.primaryContainer,
-        borderRadius: BorderRadius.circular(999),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            Icons.timelapse,
-            size: 16,
-            color: colorScheme.onPrimaryContainer,
-          ),
-          const SizedBox(width: 4),
-          Flexible(
-            child: Text(
-              'Çalışıyor',
-              style: textTheme.labelMedium?.copyWith(
-                color: colorScheme.onPrimaryContainer,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// Task row card used in both Görevlerim and Tamamlananlar views.
+/// Compact task row with separate detail and timer actions.
 class TaskListItem extends StatelessWidget {
   const TaskListItem({
     super.key,
@@ -118,135 +77,127 @@ class TaskListItem extends StatelessWidget {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
-    final totalDuration = summary.totalDurationAt(nowUtc);
-    final durationLabel = formatDuration(totalDuration);
-
-    final Color? cardColor;
-    final BorderSide borderSide;
-    if (isSelected) {
-      cardColor = colorScheme.secondaryContainer.withValues(alpha: 0.45);
-      borderSide = BorderSide(color: colorScheme.primary, width: 1.5);
-    } else if (summary.isRunning) {
-      cardColor = colorScheme.primaryContainer.withValues(alpha: 0.28);
-      borderSide = BorderSide(color: colorScheme.primary, width: 1.2);
-    } else {
-      cardColor = null;
-      borderSide = BorderSide(color: colorScheme.outlineVariant);
-    }
-
-    return Card(
-      color: cardColor,
-      clipBehavior: Clip.antiAlias,
-      shape: RoundedRectangleBorder(
+    final session = summary.activeSession;
+    final details = Semantics(
+      button: true,
+      selected: isSelected ? true : null,
+      hint: 'Görev ayrıntılarını aç',
+      child: InkWell(
+        onTap: onOpenDetail,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 15),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  Flexible(
+                    child: Text(
+                      summary.task.name,
+                      style: textTheme.titleMedium?.copyWith(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w500,
+                        color: colorScheme.onSurface,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 3),
+                  Icon(
+                    Icons.chevron_right,
+                    size: 16,
+                    color: colorScheme.onSurfaceVariant,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 10,
+                runSpacing: 4,
+                children: [
+                  Text(
+                    formatDuration(summary.totalDurationAt(nowUtc)),
+                    style: textTheme.bodyMedium?.copyWith(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w500,
+                      color: session == null
+                          ? colorScheme.onSurfaceVariant
+                          : colorScheme.onSurface,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                  if (showTopicTag && summary.topic != null)
+                    Text(
+                      summary.topic!.name,
+                      style: textTheme.bodyMedium?.copyWith(
+                        color: colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                ],
+              ),
+              if (session != null) ...[
+                const SizedBox(height: 5),
+                Semantics(
+                  label: 'Sayaç açık',
+                  excludeSemantics: true,
+                  child: Row(
+                    children: [
+                      Icon(Icons.circle, size: 6, color: colorScheme.primary),
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          'Sayaç açık · ${formatElapsed(session.durationAt(nowUtc))}',
+                          style: textTheme.bodySmall?.copyWith(
+                            fontSize: 13,
+                            color: colorScheme.primary,
+                            fontWeight: FontWeight.w500,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+    return Ink(
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(14),
-        side: borderSide,
+        color: isSelected ? colorScheme.primary.withValues(alpha: 0.07) : null,
+        gradient: session != null && !isSelected
+            ? const RadialGradient(
+                center: Alignment(-0.82, 0.25),
+                radius: 0.9,
+                colors: [Color(0x20FF9E5E), Color(0x00FF9E5E)],
+              )
+            : null,
       ),
       child: LayoutBuilder(
         builder: (context, constraints) {
-          final scaledFont = MediaQuery.textScalerOf(context).scale(16);
-          final useVerticalLayout =
-              constraints.maxWidth < 360 || scaledFont >= 22;
-
-          final detailsLink = Semantics(
-            button: true,
-            hint: 'Görev ayrıntılarını aç',
-            child: InkWell(
-              onTap: onOpenDetail,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 12,
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      summary.task.name,
-                      style: textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 6,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        if (summary.isRunning) const RunningStatusBadge(),
-                        if (showTopicTag && summary.topic != null)
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 3,
-                            ),
-                            decoration: BoxDecoration(
-                              color: colorScheme.surfaceContainerHighest,
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            child: Text(
-                              summary.topic!.name,
-                              style: textTheme.labelMedium?.copyWith(
-                                color: colorScheme.onSurfaceVariant,
-                              ),
-                            ),
-                          ),
-                        Text(
-                          durationLabel,
-                          style: textTheme.bodyMedium?.copyWith(
-                            color: summary.isRunning
-                                ? colorScheme.primary
-                                : colorScheme.onSurfaceVariant,
-                            fontWeight: FontWeight.w600,
-                            fontFeatures: const [
-                              FontFeature.tabularFigures(),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          );
-
-          if (onToggleTimer == null) {
-            return detailsLink;
-          }
-
-          final actionButton = TimerActionButton(
+          if (onToggleTimer == null) return details;
+          final action = TimerActionButton(
             taskName: summary.task.name,
             isRunning: summary.isRunning,
             isBusy: isBusy,
             onPressed: onToggleTimer!,
           );
-
-          if (useVerticalLayout) {
+          if (constraints.maxWidth < 265 ||
+              MediaQuery.textScalerOf(context).scale(16) >= 22) {
             return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                detailsLink,
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: actionButton,
-                  ),
-                ),
-              ],
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [details, action, const SizedBox(height: 10)],
             );
           }
-
           return Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              Expanded(child: detailsLink),
-              Padding(
-                padding: const EdgeInsets.only(right: 12),
-                child: actionButton,
-              ),
+              Expanded(child: details),
+              const SizedBox(width: 12),
+              action,
             ],
           );
         },

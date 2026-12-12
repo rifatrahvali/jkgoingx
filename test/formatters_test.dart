@@ -4,6 +4,13 @@ import 'package:jkgoingx/domain/models.dart';
 import 'package:jkgoingx/ui/formatters/date_time_formatter.dart';
 
 void main() {
+  test('Elapsed sessions show seconds without wrapping at midnight', () {
+    expect(formatElapsed(const Duration(seconds: -1)), '00:00');
+    expect(formatElapsed(const Duration(seconds: 7)), '00:07');
+    expect(formatElapsed(const Duration(seconds: 3599)), '59:59');
+    expect(formatElapsed(const Duration(hours: 1)), '1:00:00');
+    expect(formatElapsed(const Duration(hours: 27, seconds: 3)), '27:00:03');
+  });
   test(
     'Duration boundaries preserve cumulative hours and truncate seconds',
     () {

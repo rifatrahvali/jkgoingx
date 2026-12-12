@@ -64,8 +64,7 @@ class _FakeTimeTrackingService implements TimeTrackingService {
   List<TaskSummary> _buildAllSummaries() {
     final topicMap = {for (final t in _topics) t.id: t};
     return _tasks.map((task) {
-      final taskSessions =
-          _sessions.where((s) => s.taskId == task.id).toList();
+      final taskSessions = _sessions.where((s) => s.taskId == task.id).toList();
       Duration completed = Duration.zero;
       WorkSession? active;
       for (final session in taskSessions) {
@@ -389,8 +388,9 @@ class _FakeTimeTrackingService implements TimeTrackingService {
       );
     }
     final now = clock.nowUtc();
-    final activeIdx =
-        _sessions.indexWhere((s) => s.taskId == taskId && s.isRunning);
+    final activeIdx = _sessions.indexWhere(
+      (s) => s.taskId == taskId && s.isRunning,
+    );
     if (activeIdx != -1) {
       final running = _sessions[activeIdx];
       _sessions[activeIdx] = WorkSession(
@@ -463,6 +463,40 @@ void main() {
   }
 
   testWidgets(
+    'Dark mobile quick ideas are editable and save from the keyboard',
+    (tester) async {
+      await setViewportSize(tester, const Size(375, 667));
+      final platform = tester.binding.platformDispatcher;
+      platform.platformBrightnessTestValue = Brightness.dark;
+      addTearDown(platform.clearPlatformBrightnessTestValue);
+      final clock = _FakeClock(DateTime.utc(2026, 12, 12, 10));
+      final service = _FakeTimeTrackingService(clock);
+      addTearDown(service.dispose);
+      await tester.pumpWidget(JkGoingXApp(service: service, clock: clock));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Görev ekle'));
+      await tester.pumpAndSettle();
+      expect(find.text('Hızlı fikirler'), findsOneWidget);
+      await tester.tap(find.text('Eskiz defteri'));
+      await tester.pumpAndSettle();
+      final field = find.byType(TextField).first;
+      expect(tester.widget<TextField>(field).controller!.text, 'Eskiz defteri');
+      await tester.tap(find.byTooltip('Temizle'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(field).controller!.text, isEmpty);
+      await tester.enterText(field, 'Resim');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      expect(find.text('Resim'), findsOneWidget);
+      expect(find.text('Başlat'), findsOneWidget);
+      expect(
+        Theme.of(tester.element(find.text('Resim'))).brightness,
+        Brightness.dark,
+      );
+    },
+  );
+
+  testWidgets(
     'Narrow screen (400x800): empty state, validation, first task creation, '
     'start/stop live timer, semantics, and detail route navigation',
     (tester) => withSemantics(tester, () async {
@@ -490,10 +524,7 @@ void main() {
       expect(find.text('Görev adı boş olamaz.'), findsOneWidget);
 
       // Create task with a new topic.
-      await tester.enterText(
-        find.byType(TextFormField).first,
-        'Eskiz defteri',
-      );
+      await tester.enterText(find.byType(TextFormField).first, 'Eskiz defteri');
       await tester.tap(find.text('Yeni konu'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextFormField).last, 'Çizim');
@@ -506,15 +537,14 @@ void main() {
       expect(find.text('0 dk'), findsWidgets);
 
       // Start the task.
-      final startFinder =
-          find.bySemanticsLabel('Eskiz defteri, sayacı başlat');
+      final startFinder = find.bySemanticsLabel('Eskiz defteri, sayacı başlat');
       expect(startFinder, findsOneWidget);
       await tester.tap(startFinder);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 50));
 
       // Verify running indicator, button semantics, and non-interrupting live text.
-      expect(find.text('Çalışıyor'), findsOneWidget);
+      expect(find.textContaining('Sayaç açık ·'), findsOneWidget);
       expect(find.text('Durdur'), findsOneWidget);
       final stopFinder = find.bySemanticsLabel('Eskiz defteri, sayacı durdur');
       expect(stopFinder, findsOneWidget);
@@ -529,10 +559,12 @@ void main() {
       clock.advance(const Duration(minutes: 15));
       await tester.pump(const Duration(seconds: 1));
       expect(find.text('15 dk'), findsWidgets);
+      expect(find.text('Sayaç açık · 15:00'), findsOneWidget);
 
       // Verify live duration text does not use liveRegion.
-      final durationData =
-          tester.getSemantics(find.text('15 dk').first).getSemanticsData();
+      final durationData = tester
+          .getSemantics(find.text('15 dk').first)
+          .getSemanticsData();
       expect(durationData.flagsCollection.isLiveRegion, isFalse);
 
       // Stop active session and check feedback snackbar.
@@ -544,8 +576,8 @@ void main() {
       await tester.tap(find.text('Eskiz defteri'));
       await tester.pumpAndSettle();
       expect(find.byType(TaskDetailPage), findsOneWidget);
-      expect(find.text('Görev detayı'), findsOneWidget);
-      expect(find.text('Oturumlar'), findsOneWidget);
+      expect(find.text('Eskiz defteri'), findsOneWidget);
+      expect(find.text('Çalışma geçmişi'), findsOneWidget);
 
       // Escape key pops detail page.
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
@@ -584,8 +616,8 @@ void main() {
       await tester.pumpWidget(JkGoingXApp(service: service, clock: clock));
       await tester.pumpAndSettle();
 
-      // Unassigned tasks are grouped under Diğer görevler.
-      expect(find.text('Diğer görevler'), findsOneWidget);
+      // No redundant topic header when all tasks are unassigned.
+      expect(find.text('Diğer görevler'), findsNothing);
 
       // Start Eskiz defteri.
       await tester.tap(find.bySemanticsLabel('Eskiz defteri, sayacı başlat'));
@@ -708,7 +740,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(TaskDetailPage), findsNothing);
       expect(find.byType(TaskDetailPane), findsOneWidget);
-      expect(find.text('Oturumlar'), findsOneWidget);
+      expect(find.text('Çalışma geçmişi'), findsOneWidget);
 
       // Start Eskiz defteri from detail pane, advance 10 min, edit running session.
       await tester.tap(
@@ -740,7 +772,7 @@ void main() {
       await tester.tap(find.text('Kaydet'));
       await tester.pumpAndSettle();
       expect(find.text('Oturumu düzenle'), findsNothing);
-      expect(find.text('Çalışıyor'), findsNothing);
+      expect(find.textContaining('Sayaç açık ·'), findsNothing);
 
       // Start again, then choose Tamamla from task menu -> Durdur ve tamamla dialog.
       await tester.tap(
@@ -759,7 +791,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // Switch to Tamamlananlar tab -> newest completed (Eskiz defteri) is listed.
-      await tester.tap(find.text('Tamamlananlar'));
+      await tester.tap(find.text('Biten'));
       await tester.pumpAndSettle();
       expect(find.text('Eskiz defteri'), findsWidgets);
       expect(find.text('Gölge etüdü'), findsOneWidget);
@@ -770,7 +802,7 @@ void main() {
       await tester.tap(find.text('Yeniden aç'));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Görevlerim'));
+      await tester.tap(find.text('Aktif'));
       await tester.pumpAndSettle();
       expect(find.text('Eskiz defteri'), findsWidgets);
 

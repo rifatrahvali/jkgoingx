@@ -23,13 +23,35 @@ Future<TaskItem?> showCreateTaskDialog({
   required List<Topic> topics,
   required bool isFirstTask,
 }) {
+  final form = _CreateTaskDialog(
+    service: service,
+    topics: topics,
+    isFirstTask: isFirstTask,
+  );
+  if (MediaQuery.sizeOf(context).width < 720) {
+    return showModalBottomSheet<TaskItem>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Theme.of(context).colorScheme.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (context) => Padding(
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.viewInsetsOf(context).bottom,
+        ),
+        child: FractionallySizedBox(
+          heightFactor: .97,
+          child: SafeArea(top: false, child: form),
+        ),
+      ),
+    );
+  }
   return showDialog<TaskItem>(
     context: context,
-    builder: (context) => _CreateTaskDialog(
-      service: service,
-      topics: topics,
-      isFirstTask: isFirstTask,
-    ),
+    builder: (context) =>
+        Dialog(constraints: const BoxConstraints(maxWidth: 510), child: form),
   );
 }
 
@@ -55,11 +77,8 @@ Future<bool> showChangeTopicDialog({
 }) async {
   final result = await showDialog<bool>(
     context: context,
-    builder: (context) => _ChangeTopicDialog(
-      service: service,
-      task: task,
-      topics: topics,
-    ),
+    builder: (context) =>
+        _ChangeTopicDialog(service: service, task: task, topics: topics),
   );
   return result ?? false;
 }
@@ -170,11 +189,8 @@ Future<bool> showEditSessionDialog({
 }) async {
   final result = await showDialog<bool>(
     context: context,
-    builder: (context) => _EditSessionDialog(
-      service: service,
-      clock: clock,
-      session: session,
-    ),
+    builder: (context) =>
+        _EditSessionDialog(service: service, clock: clock, session: session),
   );
   return result ?? false;
 }
@@ -189,6 +205,7 @@ class _TopicSelector extends StatelessWidget {
     required this.newTopicController,
     required this.newTopicFocusNode,
     required this.onModeChanged,
+    required this.onSubmit,
   });
 
   final List<Topic> topics;
@@ -197,6 +214,7 @@ class _TopicSelector extends StatelessWidget {
   final TextEditingController newTopicController;
   final FocusNode newTopicFocusNode;
   final void Function(_TopicMode mode, String? topicId) onModeChanged;
+  final VoidCallback onSubmit;
 
   @override
   Widget build(BuildContext context) {
@@ -218,14 +236,10 @@ class _TopicSelector extends StatelessWidget {
             ),
             for (final topic in topics)
               ChoiceChip(
-                label: Text(
-                  topic.name,
-                  overflow: TextOverflow.ellipsis,
-                ),
+                label: Text(topic.name, overflow: TextOverflow.ellipsis),
                 selected:
                     mode == _TopicMode.existing && selectedTopicId == topic.id,
-                onSelected: (_) =>
-                    onModeChanged(_TopicMode.existing, topic.id),
+                onSelected: (_) => onModeChanged(_TopicMode.existing, topic.id),
               ),
             ChoiceChip(
               label: const Text('Yeni konu'),
@@ -247,6 +261,7 @@ class _TopicSelector extends StatelessWidget {
               hintText: 'Örn. Çizim',
             ),
             textInputAction: TextInputAction.done,
+            onFieldSubmitted: (_) => onSubmit(),
             validator: (value) {
               if (mode == _TopicMode.createNew &&
                   (value == null || value.trim().isEmpty)) {
@@ -316,6 +331,13 @@ class _CreateTaskDialog extends StatefulWidget {
 }
 
 class _CreateTaskDialogState extends State<_CreateTaskDialog> {
+  static const _ideas = [
+    'Eskiz defteri',
+    'Kitap okuma',
+    'İngilizce',
+    'Kodlama',
+  ];
+  final _nameFocus = FocusNode();
   final _formKey = GlobalKey<FormState>();
   final _nameController = TextEditingController();
   final _newTopicController = TextEditingController();
@@ -328,6 +350,7 @@ class _CreateTaskDialogState extends State<_CreateTaskDialog> {
 
   @override
   void dispose() {
+    _nameFocus.dispose();
     _nameController.dispose();
     _newTopicController.dispose();
     _newTopicFocusNode.dispose();
@@ -371,111 +394,202 @@ class _CreateTaskDialogState extends State<_CreateTaskDialog> {
     }
   }
 
+  void _setName(String name) {
+    _nameController.value = TextEditingValue(
+      text: name,
+      selection: TextSelection.collapsed(offset: name.length),
+    );
+    _nameFocus.requestFocus();
+  }
+
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    return AlertDialog(
-      title: Text(widget.isFirstTask ? 'İlk görevini ekle' : 'Yeni görev'),
-      content: SizedBox(
-        width: 440,
-        child: SingleChildScrollView(
-          child: Form(
-            key: _formKey,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final caption = theme.textTheme.bodySmall?.copyWith(
+      color: colors.onSurfaceVariant,
+    );
+    const peach = Color(0xFFFFA469);
+    return PopScope(
+      canPop: !_isSubmitting,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(6, 6, 6, 0),
+            child: OverflowBar(
+              alignment: MainAxisAlignment.spaceBetween,
               children: [
-                TextFormField(
-                  controller: _nameController,
-                  autofocus: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Görev adı',
-                    hintText: 'Örn. Eskiz defteri',
+                TextButton(
+                  onPressed: _isSubmitting
+                      ? null
+                      : () => Navigator.of(context).pop(),
+                  style: TextButton.styleFrom(
+                    foregroundColor: colors.onSurfaceVariant,
                   ),
-                  textInputAction: TextInputAction.done,
-                  onFieldSubmitted: (_) => _submit(),
-                  validator: (value) {
-                    if (value == null || value.trim().isEmpty) {
-                      return 'Görev adı boş olamaz.';
-                    }
-                    return null;
-                  },
+                  child: const Text('Vazgeç'),
                 ),
-                const SizedBox(height: 16),
-                _TopicSelector(
-                  topics: widget.topics,
-                  mode: _topicMode,
-                  selectedTopicId: _selectedTopicId,
-                  newTopicController: _newTopicController,
-                  newTopicFocusNode: _newTopicFocusNode,
-                  onModeChanged: (mode, topicId) {
-                    setState(() {
-                      _topicMode = mode;
-                      _selectedTopicId = topicId;
-                    });
-                  },
+                TextButton(
+                  onPressed: _isSubmitting ? null : _submit,
+                  style: TextButton.styleFrom(
+                    foregroundColor: colors.onSurface,
+                  ),
+                  child: const Text(
+                    'Kaydet',
+                    style: TextStyle(fontWeight: FontWeight.w600),
+                  ),
                 ),
-                if (widget.isFirstTask) ...[
-                  const SizedBox(height: 16),
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: colorScheme.surfaceContainerHighest,
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+              ],
+            ),
+          ),
+          Flexible(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(20, 10, 20, 24),
+              child: Form(
+                key: _formKey,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
                       children: [
-                        Icon(
-                          Icons.info_outline,
-                          size: 20,
-                          color: colorScheme.onSurfaceVariant,
+                        Container(
+                          width: 40,
+                          height: 40,
+                          decoration: const BoxDecoration(
+                            gradient: RadialGradient(
+                              colors: [Color(0x70FFA469), Color(0x00FFA469)],
+                            ),
+                          ),
+                          child: const Icon(Icons.timer_outlined, size: 20),
                         ),
                         const SizedBox(width: 10),
                         Expanded(
-                          child: Text(
-                            localStorageNotice(),
-                            style: Theme.of(context)
-                                .textTheme
-                                .bodySmall
-                                ?.copyWith(
-                                  color: colorScheme.onSurfaceVariant,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Semantics(
+                                header: true,
+                                child: Text(
+                                  'Yeni görev',
+                                  style: theme.textTheme.titleLarge?.copyWith(
+                                    fontWeight: FontWeight.w600,
+                                  ),
                                 ),
+                              ),
+                              Text(
+                                'Biriken emeğini takip etmek için ad ver.',
+                                style: caption,
+                              ),
+                            ],
                           ),
                         ),
                       ],
                     ),
-                  ),
-                ],
-                if (_errorMessage != null) ...[
-                  const SizedBox(height: 16),
-                  _DialogErrorBanner(message: _errorMessage!),
-                ],
-              ],
+                    const SizedBox(height: 22),
+                    Semantics(
+                      label: 'Görev adı',
+                      child: TextFormField(
+                        controller: _nameController,
+                        focusNode: _nameFocus,
+                        autofocus: true,
+                        autovalidateMode: AutovalidateMode.onUserInteraction,
+                        style: theme.textTheme.titleLarge?.copyWith(
+                          fontSize: 20,
+                          fontWeight: FontWeight.w500,
+                        ),
+                        decoration: InputDecoration(
+                          hintText: 'Örn. Eskiz defteri',
+                          filled: true,
+                          fillColor: colors.surfaceContainerHigh,
+                          focusedBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(14),
+                            borderSide: const BorderSide(
+                              color: peach,
+                              width: 1.2,
+                            ),
+                          ),
+                          suffixIcon: ValueListenableBuilder(
+                            valueListenable: _nameController,
+                            builder: (context, value, _) => value.text.isEmpty
+                                ? const SizedBox.shrink()
+                                : IconButton(
+                                    tooltip: 'Temizle',
+                                    icon: const Icon(Icons.cancel, size: 19),
+                                    onPressed: () => _setName(''),
+                                  ),
+                          ),
+                        ),
+                        textInputAction: TextInputAction.done,
+                        onFieldSubmitted: (_) => _submit(),
+                        validator: (value) =>
+                            value == null || value.trim().isEmpty
+                            ? 'Görev adı boş olamaz.'
+                            : null,
+                      ),
+                    ),
+                    if (widget.isFirstTask) ...[
+                      const SizedBox(height: 10),
+                      Text(localStorageNotice(), style: caption),
+                    ],
+                    const SizedBox(height: 20),
+                    Text('Hızlı fikirler', style: caption),
+                    const SizedBox(height: 4),
+                    ValueListenableBuilder(
+                      valueListenable: _nameController,
+                      builder: (context, value, _) => SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: [
+                            for (final idea in _ideas)
+                              Padding(
+                                padding: const EdgeInsets.only(right: 8),
+                                child: ChoiceChip(
+                                  label: Text(idea),
+                                  shape: const StadiumBorder(),
+                                  side: BorderSide.none,
+                                  showCheckmark: false,
+                                  backgroundColor: colors.surfaceContainerHigh,
+                                  selectedColor: peach.withValues(alpha: .28),
+                                  selected: idea == value.text.trim(),
+                                  onSelected: (_) => _setName(idea),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    _TopicSelector(
+                      topics: widget.topics,
+                      mode: _topicMode,
+                      selectedTopicId: _selectedTopicId,
+                      newTopicController: _newTopicController,
+                      newTopicFocusNode: _newTopicFocusNode,
+                      onSubmit: _submit,
+                      onModeChanged: (mode, topicId) {
+                        setState(() {
+                          _topicMode = mode;
+                          _selectedTopicId = topicId;
+                        });
+                      },
+                    ),
+                    if (_errorMessage != null) ...[
+                      const SizedBox(height: 16),
+                      _DialogErrorBanner(message: _errorMessage!),
+                    ],
+                  ],
+                ),
+              ),
             ),
           ),
-        ),
+        ],
       ),
-      actions: [
-        TextButton(
-          onPressed: _isSubmitting ? null : () => Navigator.of(context).pop(),
-          child: const Text('Vazgeç'),
-        ),
-        FilledButton(
-          onPressed: _isSubmitting ? null : _submit,
-          child: const Text('Kaydet'),
-        ),
-      ],
     );
   }
 }
 
 class _RenameTaskDialog extends StatefulWidget {
-  const _RenameTaskDialog({
-    required this.service,
-    required this.task,
-  });
+  const _RenameTaskDialog({required this.service, required this.task});
 
   final TimeTrackingService service;
   final TaskItem task;
@@ -572,8 +686,9 @@ class _RenameTaskDialogState extends State<_RenameTaskDialog> {
       ),
       actions: [
         TextButton(
-          onPressed:
-              _isSubmitting ? null : () => Navigator.of(context).pop(false),
+          onPressed: _isSubmitting
+              ? null
+              : () => Navigator.of(context).pop(false),
           child: const Text('Vazgeç'),
         ),
         FilledButton(
@@ -687,6 +802,7 @@ class _ChangeTopicDialogState extends State<_ChangeTopicDialog> {
                   selectedTopicId: _selectedTopicId,
                   newTopicController: _newTopicController,
                   newTopicFocusNode: _newTopicFocusNode,
+                  onSubmit: _submit,
                   onModeChanged: (mode, topicId) {
                     setState(() {
                       _topicMode = mode;
@@ -705,8 +821,9 @@ class _ChangeTopicDialogState extends State<_ChangeTopicDialog> {
       ),
       actions: [
         TextButton(
-          onPressed:
-              _isSubmitting ? null : () => Navigator.of(context).pop(false),
+          onPressed: _isSubmitting
+              ? null
+              : () => Navigator.of(context).pop(false),
           child: const Text('Vazgeç'),
         ),
         FilledButton(
@@ -747,15 +864,18 @@ class _EditSessionDialogState extends State<_EditSessionDialog> {
   void initState() {
     super.initState();
     final startLocal = widget.session.startedAtUtc.toLocal();
-    final endLocal =
-        (widget.session.endedAtUtc ?? widget.clock.nowUtc()).toLocal();
-    _startDateController =
-        TextEditingController(text: formatDateOnly(startLocal));
-    _startTimeController =
-        TextEditingController(text: formatTimeForInput(startLocal));
+    final endLocal = (widget.session.endedAtUtc ?? widget.clock.nowUtc())
+        .toLocal();
+    _startDateController = TextEditingController(
+      text: formatDateOnly(startLocal),
+    );
+    _startTimeController = TextEditingController(
+      text: formatTimeForInput(startLocal),
+    );
     _endDateController = TextEditingController(text: formatDateOnly(endLocal));
-    _endTimeController =
-        TextEditingController(text: formatTimeForInput(endLocal));
+    _endTimeController = TextEditingController(
+      text: formatTimeForInput(endLocal),
+    );
   }
 
   @override
@@ -787,14 +907,18 @@ class _EditSessionDialogState extends State<_EditSessionDialog> {
     final initial = parsed != null
         ? TimeOfDay(hour: parsed.hour, minute: parsed.minute)
         : TimeOfDay(hour: nowLocal.hour, minute: nowLocal.minute);
-    final picked = await showTimePicker(
-      context: context,
-      initialTime: initial,
-    );
+    final picked = await showTimePicker(context: context, initialTime: initial);
     if (picked != null && mounted) {
       // TimeOfDay only edits hours and minutes. Keep the field's seconds.
       controller.text = formatTimeForInput(
-        DateTime.utc(2000, 1, 1, picked.hour, picked.minute, parsed?.second ?? 0),
+        DateTime.utc(
+          2000,
+          1,
+          1,
+          picked.hour,
+          picked.minute,
+          parsed?.second ?? 0,
+        ),
       );
     }
   }
@@ -939,12 +1063,8 @@ class _EditSessionDialogState extends State<_EditSessionDialog> {
                         child: Text(
                           'Bu oturum şu an devam ediyor. '
                           'Gerçek başlangıç ve bitiş zamanını kaydederek sayacı durdurabilirsin.',
-                          style: Theme.of(context)
-                              .textTheme
-                              .bodySmall
-                              ?.copyWith(
-                                color: colorScheme.onPrimaryContainer,
-                              ),
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(color: colorScheme.onPrimaryContainer),
                         ),
                       ),
                       const SizedBox(height: 16),
@@ -992,8 +1112,9 @@ class _EditSessionDialogState extends State<_EditSessionDialog> {
           child: const Text('Oturumu sil'),
         ),
         TextButton(
-          onPressed:
-              _isSubmitting ? null : () => Navigator.of(context).pop(false),
+          onPressed: _isSubmitting
+              ? null
+              : () => Navigator.of(context).pop(false),
           child: const Text('Vazgeç'),
         ),
         FilledButton(

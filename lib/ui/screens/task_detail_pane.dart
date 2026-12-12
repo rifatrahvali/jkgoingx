@@ -11,13 +11,7 @@ import '../formatters/date_time_formatter.dart';
 import '../widgets/task_dialogs.dart';
 import '../widgets/task_list_item.dart';
 
-enum _TaskMenuAction {
-  rename,
-  changeTopic,
-  complete,
-  reopen,
-  delete,
-}
+enum _TaskMenuAction { rename, changeTopic, complete, reopen, delete }
 
 /// Standalone page wrapper used when pushing task detail on narrow (< 720px) screens.
 class TaskDetailPage extends StatelessWidget {
@@ -43,11 +37,9 @@ class TaskDetailPage extends StatelessWidget {
       child: Focus(
         autofocus: true,
         child: Scaffold(
-          appBar: AppBar(
-            title: const Text('Görev detayı'),
-          ),
           body: SafeArea(
             child: TaskDetailPane(
+              showBackButton: true,
               service: service,
               clock: clock,
               taskId: taskId,
@@ -72,12 +64,14 @@ class TaskDetailPane extends StatefulWidget {
     required this.clock,
     required this.taskId,
     this.onTaskDeleted,
+    this.showBackButton = false,
   });
 
   final TimeTrackingService service;
   final Clock clock;
   final String taskId;
   final VoidCallback? onTaskDeleted;
+  final bool showBackButton;
 
   @override
   State<TaskDetailPane> createState() => _TaskDetailPaneState();
@@ -125,7 +119,8 @@ class _TaskDetailPaneState extends State<TaskDetailPane>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    final visible = state == AppLifecycleState.resumed ||
+    final visible =
+        state == AppLifecycleState.resumed ||
         state == AppLifecycleState.inactive;
     if (_isVisible == visible) return;
     _isVisible = visible;
@@ -334,7 +329,7 @@ class _TaskDetailPaneState extends State<TaskDetailPane>
               builder: (context, taskSnapshot) {
                 if (taskSnapshot.connectionState == ConnectionState.waiting &&
                     !taskSnapshot.hasData) {
-                  return const Center(child: CircularProgressIndicator());
+                  return _buildPlaceholder(const CircularProgressIndicator());
                 }
 
                 final summary = taskSnapshot.data;
@@ -342,8 +337,8 @@ class _TaskDetailPaneState extends State<TaskDetailPane>
                 _syncTicker(summary?.isRunning ?? false);
 
                 if (summary == null) {
-                  return const Center(
-                    child: Padding(
+                  return _buildPlaceholder(
+                    const Padding(
                       padding: EdgeInsets.all(24),
                       child: Text(
                         'Görev bulunamadı veya silindi.',
@@ -358,9 +353,7 @@ class _TaskDetailPaneState extends State<TaskDetailPane>
                   builder: (context, sessionsSnapshot) {
                     final sessions = [
                       ...(sessionsSnapshot.data ?? const <WorkSession>[]),
-                    ]..sort(
-                        (a, b) => b.startedAtUtc.compareTo(a.startedAtUtc),
-                      );
+                    ]..sort((a, b) => b.startedAtUtc.compareTo(a.startedAtUtc));
                     return _buildDetailBody(
                       context: context,
                       summary: summary,
@@ -376,6 +369,16 @@ class _TaskDetailPaneState extends State<TaskDetailPane>
     );
   }
 
+  Widget _buildPlaceholder(Widget child) {
+    return Stack(
+      children: [
+        Center(child: child),
+        if (widget.showBackButton)
+          const PositionedDirectional(start: 20, top: 8, child: BackButton()),
+      ],
+    );
+  }
+
   Widget _buildDetailBody({
     required BuildContext context,
     required TaskSummary summary,
@@ -386,216 +389,200 @@ class _TaskDetailPaneState extends State<TaskDetailPane>
     final nowUtc = widget.clock.nowUtc();
     final totalDuration = summary.totalDurationAt(nowUtc);
 
+    final active = summary.activeSession;
+    final secondary = textTheme.bodyMedium?.copyWith(
+      color: colorScheme.onSurfaceVariant,
+    );
+
     return Center(
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 760),
-        child: ListView(
-          padding: const EdgeInsets.all(20),
+        constraints: const BoxConstraints(maxWidth: 680),
+        child: Column(
           children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+              child: Row(
+                children: [
+                  if (widget.showBackButton)
+                    const BackButton()
+                  else
+                    const SizedBox(width: 48),
+                  Expanded(
+                    child: Semantics(
+                      header: true,
+                      child: Text(
                         summary.task.name,
-                        style: textTheme.headlineSmall?.copyWith(
-                          fontWeight: FontWeight.w700,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.center,
+                        style: textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w600,
                         ),
                       ),
-                      const SizedBox(height: 8),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 6,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          _DetailTag(
-                            icon: Icons.folder_outlined,
-                            label: summary.topic?.name ?? 'Konusuz',
+                    ),
+                  ),
+                  PopupMenuButton<_TaskMenuAction>(
+                    tooltip: 'Görev menüsü',
+                    icon: DecoratedBox(
+                      decoration: ShapeDecoration(
+                        shape: CircleBorder(
+                          side: BorderSide(
+                            width: 1.4,
+                            color: colorScheme.onSurface,
                           ),
-                          if (summary.isRunning) const RunningStatusBadge(),
-                          if (summary.task.isCompleted)
-                            _DetailTag(
-                              icon: Icons.check_circle_outline,
-                              label: 'Tamamlandı',
-                              backgroundColor: colorScheme.tertiaryContainer,
-                              foregroundColor: colorScheme.onTertiaryContainer,
-                            ),
-                        ],
+                        ),
+                      ),
+                      child: const Padding(
+                        padding: EdgeInsets.all(1),
+                        child: Icon(Icons.more_horiz_rounded, size: 18),
+                      ),
+                    ),
+                    onSelected: (action) => _handleMenuAction(action, summary),
+                    itemBuilder: (context) => [
+                      const PopupMenuItem(
+                        value: _TaskMenuAction.rename,
+                        child: Text('Ad değiştir'),
+                      ),
+                      const PopupMenuItem(
+                        value: _TaskMenuAction.changeTopic,
+                        child: Text('Konu değiştir'),
+                      ),
+                      if (summary.task.isCompleted)
+                        const PopupMenuItem(
+                          value: _TaskMenuAction.reopen,
+                          child: Text('Yeniden aç'),
+                        )
+                      else
+                        const PopupMenuItem(
+                          value: _TaskMenuAction.complete,
+                          child: Text('Tamamla'),
+                        ),
+                      const PopupMenuDivider(),
+                      PopupMenuItem(
+                        value: _TaskMenuAction.delete,
+                        child: Text(
+                          'Görevi sil',
+                          style: TextStyle(color: colorScheme.error),
+                        ),
                       ),
                     ],
                   ),
-                ),
-                PopupMenuButton<_TaskMenuAction>(
-                  tooltip: 'Görev menüsü',
-                  icon: const Icon(Icons.more_vert),
-                  onSelected: (action) => _handleMenuAction(action, summary),
-                  itemBuilder: (context) => [
-                    const PopupMenuItem(
-                      value: _TaskMenuAction.rename,
-                      child: Text('Ad değiştir'),
-                    ),
-                    const PopupMenuItem(
-                      value: _TaskMenuAction.changeTopic,
-                      child: Text('Konu değiştir'),
-                    ),
-                    if (summary.task.isCompleted)
-                      const PopupMenuItem(
-                        value: _TaskMenuAction.reopen,
-                        child: Text('Yeniden aç'),
-                      )
-                    else
-                      const PopupMenuItem(
-                        value: _TaskMenuAction.complete,
-                        child: Text('Tamamla'),
-                      ),
-                    const PopupMenuDivider(),
-                    PopupMenuItem(
-                      value: _TaskMenuAction.delete,
-                      child: Text(
-                        'Görevi sil',
-                        style: TextStyle(color: colorScheme.error),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-            const SizedBox(height: 20),
-            Container(
-              padding: const EdgeInsets.all(20),
-              decoration: BoxDecoration(
-                color: summary.isRunning
-                    ? colorScheme.primaryContainer.withValues(alpha: 0.35)
-                    : colorScheme.surfaceContainerLow,
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(
-                  color: summary.isRunning
-                      ? colorScheme.primary
-                      : colorScheme.outlineVariant,
-                ),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Toplam süre',
-                    style: textTheme.labelLarge?.copyWith(
-                      color: colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    formatDuration(totalDuration),
-                    style: textTheme.displaySmall?.copyWith(
-                      fontWeight: FontWeight.w700,
-                      color: summary.isRunning
-                          ? colorScheme.primary
-                          : colorScheme.onSurface,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  if (!summary.task.isCompleted)
-                    TimerActionButton(
-                      taskName: summary.task.name,
-                      isRunning: summary.isRunning,
-                      isBusy: _isMutating,
-                      onPressed: () => _handleToggleTimer(summary),
-                    )
-                  else
-                    Text(
-                      'Bu görev tamamlandı. Çalışmaya devam etmek için '
-                      'görev menüsünden Yeniden aç seçeneğini kullanabilirsin.',
-                      style: textTheme.bodyMedium?.copyWith(
-                        color: colorScheme.onSurfaceVariant,
-                      ),
-                    ),
                 ],
               ),
             ),
-            const SizedBox(height: 24),
-            Text(
-              'Oturumlar',
-              style: textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.w700,
+            Expanded(
+              child: ListView(
+                key: ValueKey(summary.task.id),
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
+                children: [
+                  if (summary.topic case final topic?)
+                    Text(
+                      topic.name,
+                      textAlign: TextAlign.center,
+                      style: secondary,
+                    ),
+                  const SizedBox(height: 32),
+                  Text(
+                    'Toplam süre',
+                    textAlign: TextAlign.center,
+                    style: secondary,
+                  ),
+                  const SizedBox(height: 8),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      formatDuration(totalDuration),
+                      style: textTheme.displayMedium?.copyWith(
+                        fontSize: 50,
+                        fontWeight: FontWeight.w300,
+                        color: colorScheme.onSurface,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ),
+                  if (active != null) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      'Sayaç açık · ${formatElapsed(active.durationAt(nowUtc))}',
+                      textAlign: TextAlign.center,
+                      style: textTheme.bodyLarge?.copyWith(
+                        color: colorScheme.primary,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 22),
+                  Center(
+                    child: summary.task.isCompleted
+                        ? DecoratedBox(
+                            decoration: ShapeDecoration(
+                              color: colorScheme.surfaceContainerHigh,
+                              shape: const StadiumBorder(),
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                                vertical: 9,
+                              ),
+                              child: Text(
+                                'Tamamlandı',
+                                style: textTheme.labelLarge?.copyWith(
+                                  color: colorScheme.primary,
+                                ),
+                              ),
+                            ),
+                          )
+                        : TimerActionButton(
+                            taskName: summary.task.name,
+                            isRunning: summary.isRunning,
+                            isBusy: _isMutating,
+                            onPressed: () => _handleToggleTimer(summary),
+                          ),
+                  ),
+                  const SizedBox(height: 16),
+                  const Divider(height: 1, thickness: 0),
+                  const SizedBox(height: 22),
+                  Semantics(
+                    header: true,
+                    child: Text(
+                      'Çalışma geçmişi',
+                      style: textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  if (sessions.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 16),
+                      child: Text(
+                        'Henüz oturum kaydı yok.',
+                        style: textTheme.bodyMedium?.copyWith(
+                          color: colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    )
+                  else
+                    for (final session in sessions) ...[
+                      _SessionListItem(
+                        key: ValueKey('session_${session.id}'),
+                        session: session,
+                        nowUtc: nowUtc,
+                        onTap: () => showEditSessionDialog(
+                          context: context,
+                          service: widget.service,
+                          clock: widget.clock,
+                          session: session,
+                        ),
+                      ),
+                      if (session != sessions.last)
+                        const Divider(height: 1, thickness: 0),
+                    ],
+                ],
               ),
             ),
-            const SizedBox(height: 10),
-            if (sessions.isEmpty)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 16),
-                child: Text(
-                  'Henüz oturum kaydı yok.',
-                  style: textTheme.bodyMedium?.copyWith(
-                    color: colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              )
-            else
-              for (final session in sessions) ...[
-                _SessionListItem(
-                  key: ValueKey('session_${session.id}'),
-                  session: session,
-                  nowUtc: nowUtc,
-                  onTap: () => showEditSessionDialog(
-                    context: context,
-                    service: widget.service,
-                    clock: widget.clock,
-                    session: session,
-                  ),
-                ),
-                const SizedBox(height: 8),
-              ],
           ],
         ),
-      ),
-    );
-  }
-}
-
-class _DetailTag extends StatelessWidget {
-  const _DetailTag({
-    required this.icon,
-    required this.label,
-    this.backgroundColor,
-    this.foregroundColor,
-  });
-
-  final IconData icon;
-  final String label;
-  final Color? backgroundColor;
-  final Color? foregroundColor;
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final bg = backgroundColor ?? colorScheme.surfaceContainerHighest;
-    final fg = foregroundColor ?? colorScheme.onSurfaceVariant;
-
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-      decoration: BoxDecoration(
-        color: bg,
-        borderRadius: BorderRadius.circular(999),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 15, color: fg),
-          const SizedBox(width: 6),
-          Flexible(
-            child: Text(
-              label,
-              style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                    color: fg,
-                    fontWeight: FontWeight.w600,
-                  ),
-            ),
-          ),
-        ],
       ),
     );
   }
@@ -621,90 +608,64 @@ class _SessionListItem extends StatelessWidget {
     final timeRange = formatSessionTimeRange(session);
     final durationLabel = formatDuration(session.durationAt(nowUtc));
 
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      color: session.isRunning
-          ? colorScheme.primaryContainer.withValues(alpha: 0.22)
-          : null,
-      child: Semantics(
-        button: true,
-        hint: 'Oturumu düzenlemek için dokunun',
-        child: InkWell(
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                final scaledFont = MediaQuery.textScalerOf(context).scale(16);
-                final stack = constraints.maxWidth < 340 || scaledFont >= 22;
+    final dateAndTime = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(dateLabel, style: textTheme.bodyLarge),
+        const SizedBox(height: 2),
+        Text(
+          timeRange,
+          style: textTheme.bodySmall?.copyWith(
+            color: colorScheme.onSurfaceVariant,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        ),
+      ],
+    );
+    final elapsed = Text(
+      durationLabel,
+      style: textTheme.titleSmall?.copyWith(
+        color: session.isRunning ? colorScheme.primary : colorScheme.onSurface,
+        fontFeatures: const [FontFeature.tabularFigures()],
+      ),
+    );
 
-                final left = Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      dateLabel,
-                      style: textTheme.bodyMedium?.copyWith(
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      timeRange,
-                      style: textTheme.bodySmall?.copyWith(
-                        color: colorScheme.onSurfaceVariant,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                  ],
-                );
-
-                final right = Wrap(
-                  spacing: 8,
-                  runSpacing: 4,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    if (session.isRunning) const RunningStatusBadge(),
-                    Text(
-                      durationLabel,
-                      style: textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w700,
-                        color: session.isRunning
-                            ? colorScheme.primary
-                            : colorScheme.onSurface,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                    Icon(
-                      Icons.edit_outlined,
-                      size: 18,
-                      color: colorScheme.onSurfaceVariant,
-                    ),
-                  ],
-                );
-
-                if (stack) {
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      left,
-                      const SizedBox(height: 8),
-                      right,
-                    ],
-                  );
-                }
-
-                return Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    Expanded(child: left),
-                    const SizedBox(width: 12),
-                    right,
-                  ],
-                );
-              },
-            ),
+    return Semantics(
+      button: true,
+      hint: 'Oturumu düzenlemek için dokunun',
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 13),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final stack =
+                  constraints.maxWidth < 300 ||
+                  MediaQuery.textScalerOf(context).scale(16) >= 22;
+              return Row(
+                children: [
+                  Expanded(
+                    child: stack
+                        ? Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              dateAndTime,
+                              const SizedBox(height: 6),
+                              elapsed,
+                            ],
+                          )
+                        : dateAndTime,
+                  ),
+                  if (!stack) ...[const SizedBox(width: 12), elapsed],
+                  const SizedBox(width: 10),
+                  Icon(
+                    Icons.edit_outlined,
+                    size: 14,
+                    color: colorScheme.onSurfaceVariant,
+                  ),
+                ],
+              );
+            },
           ),
         ),
       ),

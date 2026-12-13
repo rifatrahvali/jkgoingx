@@ -1,6 +1,6 @@
 <div align="center">
   <img src="docs/images/icon.png" alt="JKGoingX Icon" width="110" />
-  <h1>JKGoingX</h1>
+  <h1>JKGoing</h1>
   <p><strong>Just Keep Going — Track your time on every task.</strong></p>
 
   <p>

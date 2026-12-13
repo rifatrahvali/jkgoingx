@@ -1,49 +1,115 @@
-# JKGoingX
+<div align="center">
+  <img src="docs/images/icon.png" alt="JKGoingX Icon" width="110" />
+  <h1>JKGoingX</h1>
+  <p><strong>Just Keep Going — Track your time on every task.</strong></p>
 
-**JKGoingX** (*Just Keep Going — Cross-Platform*), bir göreve veya beceriye ayırdığın toplam süreyi cihazda yerel ve çevrimdışı olarak takip etmeni sağlayan çok platformlu Flutter uygulamasıdır.
+  <p>
+    <img src="https://img.shields.io/badge/Flutter-Cross%20Platform-02569B?style=for-the-badge&logo=flutter&logoColor=white" alt="Flutter" />
+    <img src="https://img.shields.io/badge/Platforms-6-orange?style=for-the-badge" alt="6 Platforms" />
+    <img src="https://img.shields.io/badge/Offline-100%25%20Local-success?style=for-the-badge" alt="Offline" />
+  </p>
+</div>
 
-## Hedef Platformlar
-- **Web** (PWA / Tarayıcı)
-- **macOS** Desktop
-- **Windows** Desktop
-- **Linux** Desktop
-- **iOS** Mobile
-- **Android** Mobile
+---
 
-## Dokümantasyon
-- [Ürün özeti](docs/product-brief.md)
-- [Ekranlar ve etkileşimler](docs/ekran-akislari.md)
-- [Sistem tasarımı ve kabul senaryoları](docs/sistem-tasarimi.md)
-- [Alt ajan ve beceri kurulumu](docs/ajan-kurulumu.md)
-- [Ajan yönergeleri](AGENTS.md)
+## ✨ What is JKGoingX?
 
-## Hızlı Başlangıç
+JKGoingX is a simple time tracker app.
+You add a task, press **Start**, and see your total time.
+Your data stays on your device. You do not need the internet.
 
-```bash
-flutter doctor
-flutter pub get
-flutter analyze
-flutter test
-```
+---
 
-Çalıştırma örnekleri:
-```bash
-flutter run -d chrome   # Web
-flutter run -d macos    # macOS Desktop
-```
+## 🚀 Features
 
-## Web veritabanı
+- **⏱️ Easy Timer:** Start and stop your task with one click.
+- **📊 Total Time:** See how much time you spend on each task.
+- **🗂️ Topics:** Group your tasks by topic (for example: Drawing, Reading, Coding).
+- **📝 Work History:** See all your past sessions and edit them anytime.
+- **✅ Active & Done:** Keep your active tasks and finished tasks separate.
+- **🌗 Light & Dark Mode:** Looks clean in both light and dark themes.
+- **🔒 Offline First:** No account, no cloud, no tracking. Everything stays on your device.
 
-`web/sqlite3.wasm` dosyası [sqlite3 3.9.3 sürümünden](https://github.com/simolus3/sqlite3.dart/releases/download/sqlite3-3.9.3/sqlite3.wasm) gelir. SHA-256 değeri `e7451780e78c56ff864fe9317a0fbcd6aeb2e8de3beba7f5efd963202f7ec3d9`. SQLite paketi güncellendiğinde yeni dosyayı paketin `lib/src/hook/asset_hashes.dart` kaydıyla doğrula.
+---
 
-`web/drift_worker.js` kilitli Drift 2.36.0 paketiyle derlendi. Drift sürümü değiştiğinde proje kökünde worker'ı yeniden üret ve iki dosyanın Web çıktısına kopyalandığını kontrol et.
+## 📱 Mobile Screenshots (Light Mode)
 
-```bash
-flutter pub get
-mkdir -p build
-dart compile js -O4 --no-source-maps -o build/drift_worker.js tool/drift_worker.dart
-cp build/drift_worker.js web/
-flutter build web --no-pub
-cmp web/sqlite3.wasm build/web/sqlite3.wasm
-cmp web/drift_worker.js build/web/drift_worker.js
-```
+<table>
+  <tr>
+    <td align="center" width="25%">
+      <img src="docs/images/mobile-active.png" alt="Active Tasks" width="200" /><br />
+      <sub><b>Active Tasks</b></sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/images/mobile-detail.png" alt="Task Detail" width="200" /><br />
+      <sub><b>Task Detail & History</b></sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/images/mobile-new-task.jpg" alt="New Task" width="200" /><br />
+      <sub><b>Add New Task</b></sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/images/mobile-completed.png" alt="Completed Tasks" width="200" /><br />
+      <sub><b>Completed Tasks</b></sub>
+    </td>
+  </tr>
+</table>
+
+---
+
+## 💻 Desktop Screenshots (Dark Mode)
+
+<table>
+  <tr>
+    <td align="center" width="33%">
+      <img src="docs/images/desktop-active.png" alt="Desktop Active Tasks" width="300" /><br />
+      <sub><b>Task List</b></sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/images/desktop-detail.jpg" alt="Desktop Task Detail" width="300" /><br />
+      <sub><b>Total Time & History</b></sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/images/desktop-new-task.jpg" alt="Desktop New Task" width="300" /><br />
+      <sub><b>Create a Task</b></sub>
+    </td>
+  </tr>
+</table>
+
+---
+
+## 🌍 6 Platforms, 1 Codebase
+
+JKGoingX works on 6 platforms with Flutter:
+
+| Mobile | Desktop | Web |
+| :--- | :--- | :--- |
+| 📱 **iOS** | 🍎 **macOS** | 🌐 **Web Browser** |
+| 🤖 **Android** | 🪟 **Windows** | |
+| | 🐧 **Linux** | |
+
+---
+
+## 🛠️ How to Run
+
+1. **Clone the project:**
+   ```bash
+   git clone https://github.com/rifatrahvali/jkgoingx.git
+   cd jkgoingx
+   ```
+
+2. **Get packages:**
+   ```bash
+   flutter pub get
+   ```
+
+3. **Start the app:**
+   ```bash
+   flutter run
+   ```
+
+---
+
+<div align="center">
+  <p>Made with ❤️ using Flutter</p>
+</div>

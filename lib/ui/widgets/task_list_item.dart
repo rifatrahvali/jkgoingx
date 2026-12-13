@@ -34,7 +34,7 @@ class TimerActionButton extends StatelessWidget {
     );
 
     final style = FilledButton.styleFrom(
-      minimumSize: Size(expand ? double.infinity : 0, expand ? 48 : 38),
+      minimumSize: Size(expand ? double.infinity : 0, 48),
       backgroundColor: colorScheme.surfaceContainerHigh,
       foregroundColor: colorScheme.onSurface,
       iconColor: colorScheme.onSurface,
@@ -138,22 +138,40 @@ class TaskListItem extends StatelessWidget {
               if (session != null) ...[
                 const SizedBox(height: 5),
                 Semantics(
-                  label: 'Sayaç açık',
+                  label: nowUtc.isBefore(session.startedAtUtc)
+                      ? 'Sayaç açık, cihaz saati geri alınmış olabilir'
+                      : 'Sayaç açık',
                   excludeSemantics: true,
                   child: Row(
                     children: [
-                      Icon(Icons.circle, size: 6, color: colorScheme.primary),
+                      Icon(
+                        Icons.circle,
+                        size: 6,
+                        color: nowUtc.isBefore(session.startedAtUtc)
+                            ? colorScheme.error
+                            : colorScheme.primary,
+                      ),
                       const SizedBox(width: 6),
                       Flexible(
-                        child: Text(
-                          'Sayaç açık · ${formatElapsed(session.durationAt(nowUtc))}',
-                          style: textTheme.bodySmall?.copyWith(
-                            fontSize: 13,
-                            color: colorScheme.primary,
-                            fontWeight: FontWeight.w500,
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
-                        ),
+                        child: nowUtc.isBefore(session.startedAtUtc)
+                            ? Text(
+                                'Sayaç açık · Cihaz saati geri alınmış olabilir',
+                                style: textTheme.bodySmall?.copyWith(
+                                  fontSize: 13,
+                                  color: colorScheme.error,
+                                ),
+                              )
+                            : Text(
+                                'Sayaç açık · ${formatElapsed(session.durationAt(nowUtc))}',
+                                style: textTheme.bodySmall?.copyWith(
+                                  fontSize: 13,
+                                  color: colorScheme.primary,
+                                  fontWeight: FontWeight.w500,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              ),
                       ),
                     ],
                   ),
@@ -168,7 +186,10 @@ class TaskListItem extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 8),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(14),
-        color: isSelected ? colorScheme.primary.withValues(alpha: 0.07) : null,
+        color: isSelected ? colorScheme.primary.withValues(alpha: 0.12) : null,
+        border: isSelected
+            ? Border.all(color: colorScheme.primary.withValues(alpha: 0.35))
+            : null,
         gradient: session != null && !isSelected
             ? const RadialGradient(
                 center: Alignment(-0.82, 0.25),

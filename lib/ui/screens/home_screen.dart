@@ -1,11 +1,14 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../domain/clock.dart';
 import '../../domain/duration_formatter.dart';
 import '../../domain/models.dart';
 import '../../domain/time_tracking_service.dart';
+import '../timer_toggle.dart';
+import '../widgets/async_state_views.dart';
 import '../widgets/task_dialogs.dart';
 import '../widgets/task_list_item.dart';
 import 'task_detail_pane.dart';
@@ -33,19 +36,26 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   bool _isAppVisible = true;
   bool _isRouteCurrent = true;
   bool _anyRunning = false;
-  bool _isMutating = false;
+  final TimerMutationCoordinator _timerCoordinator = TimerMutationCoordinator();
+  final FocusNode _detailFocusNode = FocusNode();
 
   _HomeTab _selectedTab = _HomeTab.active;
   String? _selectedTaskId;
 
   List<TaskSummary> _latestTasks = const [];
   List<Topic> _latestTopics = const [];
+  bool _hasLoadedTasks = false;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _timerCoordinator.addListener(_onTimerCoordinatorChanged);
     _initStreams();
+  }
+
+  void _onTimerCoordinatorChanged() {
+    if (mounted) setState(() {});
   }
 
   @override
@@ -60,6 +70,18 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   void _initStreams() {
     _tasksStream = widget.service.watchAllTasks();
     _topicsStream = widget.service.watchTopics();
+  }
+
+  void _retryTasksStream() {
+    setState(() {
+      _tasksStream = widget.service.watchAllTasks();
+    });
+  }
+
+  void _retryTopicsStream() {
+    setState(() {
+      _topicsStream = widget.service.watchTopics();
+    });
   }
 
   @override
@@ -96,6 +118,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _timerCoordinator.removeListener(_onTimerCoordinatorChanged);
+    _timerCoordinator.dispose();
+    _detailFocusNode.dispose();
     _stopTicker();
     super.dispose();
   }
@@ -108,12 +133,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       ..showSnackBar(SnackBar(content: Text(message)));
   }
 
-  Future<void> _openCreateTaskDialog() async {
+  Future<void> _openCreateTaskDialog({bool? isWide}) async {
     final task = await showCreateTaskDialog(
       context: context,
       service: widget.service,
       topics: _latestTopics,
       isFirstTask: _latestTasks.isEmpty,
+      isWide: isWide,
     );
     if (mounted && task != null && _selectedTab == _HomeTab.completed) {
       setState(() {
@@ -123,91 +149,58 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
   }
 
-  TaskSummary? _findRunningTask(List<TaskSummary> tasks) {
-    for (final item in tasks) {
-      if (item.isRunning) return item;
-    }
-    return null;
-  }
-
-  Future<void> _handleToggleTimer(TaskSummary target) async {
-    if (_isMutating) return;
-    setState(() => _isMutating = true);
-    try {
-      if (target.isRunning) {
-        final result = await widget.service.stopActiveSession();
-        if (mounted) {
-          _showSnackBar(
-            formatAddedAndTotal(
-              added: result.addedDuration,
-              total: result.newTaskTotal,
-            ),
-          );
-        }
-        return;
-      }
-
-      final activeTask = _findRunningTask(_latestTasks);
-      if (activeTask != null && activeTask.task.id != target.task.id) {
-        await _promptAndSwitch(activeTask, target);
-        return;
-      }
-
-      try {
-        await widget.service.startTask(target.task.id);
-      } on TimeTrackingException catch (error) {
-        if (error.code == TimeTrackingErrorCode.activeSessionExists &&
-            mounted) {
-          final currentActive = _findRunningTask(_latestTasks);
-          if (currentActive != null &&
-              currentActive.task.id != target.task.id) {
-            await _promptAndSwitch(currentActive, target);
-          } else {
-            _showSnackBar(error.message);
-          }
-        } else if (mounted) {
-          _showSnackBar(error.message);
-        }
-      }
-    } on TimeTrackingException catch (error) {
-      if (mounted) {
-        _showSnackBar(error.message);
-      }
-    } catch (_) {
-      if (mounted) {
-        _showSnackBar('İşlem tamamlanamadı. Lütfen tekrar dene.');
-      }
-    } finally {
-      if (mounted) {
-        setState(() => _isMutating = false);
-      }
-    }
-  }
-
-  Future<void> _promptAndSwitch(
-    TaskSummary activeTask,
-    TaskSummary targetTask,
-  ) async {
-    final confirmed = await showSwitchTaskDialog(
+  Future<void> _renameTopic(Topic topic) async {
+    await showRenameTopicDialog(
       context: context,
-      activeTaskName: activeTask.task.name,
-      targetTaskName: targetTask.task.name,
+      service: widget.service,
+      topic: topic,
+    );
+  }
+
+  Future<void> _deleteTopic(Topic topic) async {
+    final confirmed = await showDeleteTopicDialog(
+      context: context,
+      topicName: topic.name,
     );
     if (!confirmed || !mounted) return;
     try {
-      await widget.service.switchActiveTask(targetTask.task.id);
+      await widget.service.deleteTopic(topic.id);
     } on TimeTrackingException catch (error) {
-      if (error.code == TimeTrackingErrorCode.noActiveSession) {
-        await widget.service.startTask(targetTask.task.id);
-      } else if (mounted) {
-        _showSnackBar(error.message);
+      if (mounted) _showSnackBar(error.message);
+    } catch (_) {
+      if (mounted) {
+        _showSnackBar('Konu silinemedi. Lütfen tekrar dene.');
       }
     }
+  }
+
+  Future<void> _handleToggleTimer(TaskSummary target) {
+    TaskSummary? snapshotRunning;
+    for (final summary in _latestTasks) {
+      if (summary.isRunning) {
+        snapshotRunning = summary;
+        break;
+      }
+    }
+    return toggleTaskTimer(
+      context: context,
+      service: widget.service,
+      coordinator: _timerCoordinator,
+      target: target,
+      isMounted: () => mounted,
+      showSnackBar: _showSnackBar,
+      snapshotRunningTask: snapshotRunning,
+    );
   }
 
   Future<void> _openTaskDetail(TaskSummary summary, bool isWide) async {
     setState(() => _selectedTaskId = summary.task.id);
-    if (isWide) return;
+    if (isWide) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _detailFocusNode.requestFocus();
+      });
+      return;
+    }
 
     await Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
@@ -215,12 +208,25 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           service: widget.service,
           clock: widget.clock,
           taskId: summary.task.id,
+          timerCoordinator: _timerCoordinator,
+          onTaskCompleted: _handleDetailTaskCompleted,
+          onTaskReopened: _handleDetailTaskReopened,
         ),
       ),
     );
     if (mounted) {
       setState(() {});
     }
+  }
+
+  void _handleDetailTaskCompleted() {
+    if (!mounted) return;
+    setState(() => _selectedTab = _HomeTab.completed);
+  }
+
+  void _handleDetailTaskReopened() {
+    if (!mounted) return;
+    setState(() => _selectedTab = _HomeTab.active);
   }
 
   List<_TaskGroup> _buildActiveGroups({
@@ -265,16 +271,20 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           title: topic.name,
           totalDuration: totalDuration,
           tasks: groupTasks,
+          topic: topic,
         ),
       );
     }
 
-    final unassignedTasks = activeTasks
-        .where((summary) => summary.task.topicId == null)
-        .toList();
+    // Tasks whose topicId points at a missing topic (corrupt/foreign
+    // writes) fall back to the unassigned group instead of disappearing.
+    bool isUnassigned(TaskSummary summary) =>
+        summary.task.topicId == null ||
+        !topicById.containsKey(summary.task.topicId);
+    final unassignedTasks = activeTasks.where(isUnassigned).toList();
     if (unassignedTasks.isNotEmpty) {
       final unassignedTotal = allTasks
-          .where((summary) => summary.task.topicId == null)
+          .where(isUnassigned)
           .fold(Duration.zero, (sum, s) => sum + s.totalDurationAt(nowUtc));
       groups.add(
         _TaskGroup(
@@ -301,39 +311,55 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             if (topicsSnapshot.hasData) {
               _latestTopics = topicsSnapshot.data!;
             }
-            return StreamBuilder<List<TaskSummary>>(
+            final tasksContent = StreamBuilder<List<TaskSummary>>(
               stream: _tasksStream,
               builder: (context, tasksSnapshot) {
                 if (tasksSnapshot.connectionState == ConnectionState.waiting &&
-                    !tasksSnapshot.hasData) {
+                    !tasksSnapshot.hasData &&
+                    !_hasLoadedTasks) {
                   return const Center(child: CircularProgressIndicator());
                 }
 
-                if (tasksSnapshot.hasError) {
-                  return Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(24),
-                      child: Text(
-                        'Görevler yüklenirken bir hata oluştu.',
-                        style: Theme.of(context).textTheme.bodyLarge,
-                      ),
-                    ),
+                if (tasksSnapshot.hasData) {
+                  _hasLoadedTasks = true;
+                  _latestTasks = tasksSnapshot.data!;
+                  _anyRunning = _latestTasks.any(
+                    (summary) => summary.isRunning,
+                  );
+                  _syncTicker();
+                }
+
+                // Before the first successful load an error is a full-area
+                // state with retry; afterwards keep showing the last valid
+                // list under a retry banner instead of pretending it is empty.
+                if (tasksSnapshot.hasError && !_hasLoadedTasks) {
+                  return StreamErrorView(
+                    message: 'Görevler yüklenirken bir hata oluştu.',
+                    onRetry: _retryTasksStream,
                   );
                 }
 
-                final allTasks = tasksSnapshot.data ?? const <TaskSummary>[];
-                _latestTasks = allTasks;
-                _anyRunning = allTasks.any((summary) => summary.isRunning);
-                _syncTicker();
+                final allTasks = tasksSnapshot.data ?? _latestTasks;
 
-                final selectedExists =
-                    _selectedTaskId != null &&
-                    allTasks.any((s) => s.task.id == _selectedTaskId);
-                final effectiveSelectedId = selectedExists
+                TaskSummary? selectedSummary;
+                for (final summary in allTasks) {
+                  if (summary.task.id == _selectedTaskId) {
+                    selectedSummary = summary;
+                    break;
+                  }
+                }
+                // A task completed/reopened under another tab must not leave
+                // an orphaned detail pane: only show the selection when it
+                // belongs to the visible tab.
+                final selectedVisible =
+                    selectedSummary != null &&
+                    (_selectedTab == _HomeTab.completed) ==
+                        selectedSummary.task.isCompleted;
+                final effectiveSelectedId = selectedVisible
                     ? _selectedTaskId
                     : null;
 
-                return LayoutBuilder(
+                final content = LayoutBuilder(
                   builder: (context, constraints) {
                     final isWide =
                         constraints.maxWidth >= _kWideLayoutBreakpoint;
@@ -362,16 +388,39 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         const VerticalDivider(width: 1),
                         Expanded(
                           child: effectiveSelectedId != null
-                              ? TaskDetailPane(
-                                  key: ValueKey('detail_$effectiveSelectedId'),
-                                  service: widget.service,
-                                  clock: widget.clock,
-                                  taskId: effectiveSelectedId,
-                                  onTaskDeleted: () {
-                                    if (mounted) {
-                                      setState(() => _selectedTaskId = null);
-                                    }
+                              ? CallbackShortcuts(
+                                  bindings: {
+                                    const SingleActivator(
+                                      LogicalKeyboardKey.escape,
+                                    ): () {
+                                      if (mounted) {
+                                        setState(() => _selectedTaskId = null);
+                                      }
+                                    },
                                   },
+                                  child: Focus(
+                                    focusNode: _detailFocusNode,
+                                    child: TaskDetailPane(
+                                      key: ValueKey(
+                                        'detail_$effectiveSelectedId',
+                                      ),
+                                      service: widget.service,
+                                      clock: widget.clock,
+                                      taskId: effectiveSelectedId,
+                                      timerCoordinator: _timerCoordinator,
+                                      enableTicker: false,
+                                      onTaskCompleted:
+                                          _handleDetailTaskCompleted,
+                                      onTaskReopened: _handleDetailTaskReopened,
+                                      onTaskDeleted: () {
+                                        if (mounted) {
+                                          setState(
+                                            () => _selectedTaskId = null,
+                                          );
+                                        }
+                                      },
+                                    ),
+                                  ),
                                 )
                               : _EmptyDetailPlaceholder(
                                   selectedTab: _selectedTab,
@@ -381,7 +430,30 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     );
                   },
                 );
+                if (!tasksSnapshot.hasError) return content;
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    StreamErrorBanner(
+                      message:
+                          'Görevler güncellenemedi. Son durum gösteriliyor.',
+                      onRetry: _retryTasksStream,
+                    ),
+                    Expanded(child: content),
+                  ],
+                );
               },
+            );
+            if (!topicsSnapshot.hasError) return tasksContent;
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                StreamErrorBanner(
+                  message: 'Konular güncellenemedi. Son durum gösteriliyor.',
+                  onRetry: _retryTopicsStream,
+                ),
+                Expanded(child: tasksContent),
+              ],
             );
           },
         ),
@@ -410,7 +482,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
     final toolbar = _TaskToolbar(
       selectedTab: _selectedTab,
-      onAdd: _openCreateTaskDialog,
+      onAdd: () => _openCreateTaskDialog(isWide: isWide),
       onSelect: (tab) {
         if (tab == _selectedTab) return;
         setState(() {
@@ -470,7 +542,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             : 'Bir görev ekle, çalışırken sayacı başlat. '
                   'Biriken süreni her dönüşte gör.',
         actionLabel: hasAnyTasks ? 'Görev ekle' : 'İlk görevini ekle',
-        onAction: _openCreateTaskDialog,
+        onAction: () => _openCreateTaskDialog(isWide: isWide),
       );
     }
 
@@ -480,32 +552,60 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       nowUtc: nowUtc,
     );
 
-    return ListView(
+    // Flatten groups into builder items so long histories build lazily.
+    final items = <(String, Object?)>[];
+    for (var i = 0; i < groups.length; i++) {
+      if (i > 0) items.add(('spacer', null));
+      if (groups.length > 1 || groups[i].id != '_unassigned') {
+        items.add(('header', groups[i]));
+      }
+      for (final summary in groups[i].tasks) {
+        items.add(('task', (summary, summary == groups[i].tasks.first)));
+      }
+    }
+
+    return ListView.builder(
       padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
-      children: [
-        for (var i = 0; i < groups.length; i++) ...[
-          if (i > 0) const SizedBox(height: 20),
-          if (groups.length > 1 || groups[i].id != '_unassigned')
-            _TopicGroupHeader(
-              key: ValueKey('group_${groups[i].id}'),
-              title: groups[i].title,
-              totalDuration: groups[i].totalDuration,
-            ),
-          for (final summary in groups[i].tasks) ...[
-            if (summary != groups[i].tasks.first)
-              const Divider(height: 1, thickness: 0.5),
-            TaskListItem(
-              key: ValueKey('task_${summary.task.id}'),
-              summary: summary,
-              nowUtc: nowUtc,
-              isSelected: isWide && selectedTaskId == summary.task.id,
-              isBusy: _isMutating,
-              onOpenDetail: () => _openTaskDetail(summary, isWide),
-              onToggleTimer: () => _handleToggleTimer(summary),
-            ),
-          ],
-        ],
-      ],
+      itemCount: items.length,
+      itemBuilder: (context, index) {
+        final (kind, payload) = items[index];
+        switch (kind) {
+          case 'spacer':
+            return const SizedBox(height: 20);
+          case 'header':
+            final group = payload as _TaskGroup;
+            return _TopicGroupHeader(
+              key: ValueKey('group_${group.id}'),
+              title: group.title,
+              totalDuration: group.totalDuration,
+              topic: group.topic,
+              onRenameTopic: group.topic == null
+                  ? null
+                  : () => _renameTopic(group.topic!),
+              onDeleteTopic: group.topic == null
+                  ? null
+                  : () => _deleteTopic(group.topic!),
+            );
+          default:
+            final (summary, isFirst) = payload as (TaskSummary, bool);
+            return Column(
+              key: ValueKey('taskwrap_${summary.task.id}'),
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (!isFirst) const Divider(height: 1, thickness: 0.5),
+                TaskListItem(
+                  key: ValueKey('task_${summary.task.id}'),
+                  summary: summary,
+                  nowUtc: nowUtc,
+                  isSelected: isWide && selectedTaskId == summary.task.id,
+                  isBusy: _timerCoordinator.isMutating,
+                  onOpenDetail: () => _openTaskDetail(summary, isWide),
+                  onToggleTimer: () => _handleToggleTimer(summary),
+                ),
+              ],
+            );
+        }
+      },
     );
   }
 
@@ -575,7 +675,7 @@ class _TaskToolbar extends StatelessWidget {
             onPressed: () => onSelect(value),
             style: TextButton.styleFrom(
               padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
-              minimumSize: const Size(0, 44),
+              minimumSize: const Size(0, 48),
               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               foregroundColor: selected
                   ? colors.onSurface
@@ -668,12 +768,14 @@ class _TaskGroup {
     required this.title,
     required this.totalDuration,
     required this.tasks,
+    this.topic,
   });
 
   final String id;
   final String title;
   final Duration totalDuration;
   final List<TaskSummary> tasks;
+  final Topic? topic;
 }
 
 class _TopicGroupHeader extends StatelessWidget {
@@ -681,10 +783,16 @@ class _TopicGroupHeader extends StatelessWidget {
     super.key,
     required this.title,
     required this.totalDuration,
+    this.topic,
+    this.onRenameTopic,
+    this.onDeleteTopic,
   });
 
   final String title;
   final Duration totalDuration;
+  final Topic? topic;
+  final VoidCallback? onRenameTopic;
+  final VoidCallback? onDeleteTopic;
 
   @override
   Widget build(BuildContext context) {
@@ -699,11 +807,14 @@ class _TopicGroupHeader extends StatelessWidget {
         alignment: WrapAlignment.spaceBetween,
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
-          Text(
-            title,
-            style: textTheme.titleSmall?.copyWith(
-              fontWeight: FontWeight.w700,
-              color: colorScheme.onSurface,
+          Semantics(
+            header: true,
+            child: Text(
+              title,
+              style: textTheme.titleSmall?.copyWith(
+                fontWeight: FontWeight.w700,
+                color: colorScheme.onSurface,
+              ),
             ),
           ),
           Wrap(
@@ -732,6 +843,36 @@ class _TopicGroupHeader extends StatelessWidget {
                   fontFeatures: const [FontFeature.tabularFigures()],
                 ),
               ),
+              if (topic != null) ...[
+                PopupMenuButton<String>(
+                  tooltip: 'Konu seçenekleri',
+                  icon: const Icon(Icons.more_horiz_rounded, size: 20),
+                  constraints: const BoxConstraints(
+                    minWidth: 48,
+                    minHeight: 48,
+                  ),
+                  onSelected: (value) {
+                    if (value == 'rename') {
+                      onRenameTopic?.call();
+                    } else if (value == 'delete') {
+                      onDeleteTopic?.call();
+                    }
+                  },
+                  itemBuilder: (context) => [
+                    const PopupMenuItem(
+                      value: 'rename',
+                      child: Text('Yeniden adlandır'),
+                    ),
+                    PopupMenuItem(
+                      value: 'delete',
+                      child: Text(
+                        'Konuyu sil',
+                        style: TextStyle(color: colorScheme.error),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
             ],
           ),
         ],

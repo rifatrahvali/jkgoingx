@@ -8,50 +8,83 @@ import '../../domain/duration_formatter.dart';
 import '../../domain/models.dart';
 import '../../domain/time_tracking_service.dart';
 import '../formatters/date_time_formatter.dart';
+import '../timer_toggle.dart';
+import '../widgets/async_state_views.dart';
 import '../widgets/task_dialogs.dart';
 import '../widgets/task_list_item.dart';
 
 enum _TaskMenuAction { rename, changeTopic, complete, reopen, delete }
 
 /// Standalone page wrapper used when pushing task detail on narrow (< 720px) screens.
-class TaskDetailPage extends StatelessWidget {
+class TaskDetailPage extends StatefulWidget {
   const TaskDetailPage({
     super.key,
     required this.service,
     required this.clock,
     required this.taskId,
+    this.timerCoordinator,
+    this.onTaskCompleted,
+    this.onTaskReopened,
   });
 
   final TimeTrackingService service;
   final Clock clock;
   final String taskId;
+  final TimerMutationCoordinator? timerCoordinator;
+  final VoidCallback? onTaskCompleted;
+  final VoidCallback? onTaskReopened;
+
+  @override
+  State<TaskDetailPage> createState() => _TaskDetailPageState();
+}
+
+class _TaskDetailPageState extends State<TaskDetailPage> {
+  bool _widePopScheduled = false;
 
   @override
   Widget build(BuildContext context) {
-    return CallbackShortcuts(
-      bindings: {
-        const SingleActivator(LogicalKeyboardKey.escape): () {
-          Navigator.of(context).maybePop();
-        },
-      },
-      child: Focus(
-        autofocus: true,
-        child: Scaffold(
-          body: SafeArea(
-            child: TaskDetailPane(
-              showBackButton: true,
-              service: service,
-              clock: clock,
-              taskId: taskId,
-              onTaskDeleted: () {
-                if (Navigator.of(context).canPop()) {
-                  Navigator.of(context).pop();
-                }
-              },
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // The pushed page was opened narrow; if the window grows past the
+        // breakpoint, hand over to Home's master-detail layout (selection
+        // is already stored there) instead of trapping a full page.
+        if (constraints.maxWidth >= 720 && !_widePopScheduled) {
+          _widePopScheduled = true;
+          final navigator = Navigator.of(context);
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (navigator.canPop()) navigator.pop();
+          });
+          return const SizedBox.shrink();
+        }
+        return CallbackShortcuts(
+          bindings: {
+            const SingleActivator(LogicalKeyboardKey.escape): () {
+              Navigator.of(context).maybePop();
+            },
+          },
+          child: Focus(
+            autofocus: true,
+            child: Scaffold(
+              body: SafeArea(
+                child: TaskDetailPane(
+                  showBackButton: true,
+                  service: widget.service,
+                  clock: widget.clock,
+                  taskId: widget.taskId,
+                  timerCoordinator: widget.timerCoordinator,
+                  onTaskCompleted: widget.onTaskCompleted,
+                  onTaskReopened: widget.onTaskReopened,
+                  onTaskDeleted: () {
+                    if (Navigator.of(context).canPop()) {
+                      Navigator.of(context).pop();
+                    }
+                  },
+                ),
+              ),
             ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 }
@@ -64,14 +97,25 @@ class TaskDetailPane extends StatefulWidget {
     required this.clock,
     required this.taskId,
     this.onTaskDeleted,
+    this.onTaskCompleted,
+    this.onTaskReopened,
+    this.timerCoordinator,
     this.showBackButton = false,
+    this.enableTicker = true,
   });
 
   final TimeTrackingService service;
   final Clock clock;
   final String taskId;
   final VoidCallback? onTaskDeleted;
+  final VoidCallback? onTaskCompleted;
+  final VoidCallback? onTaskReopened;
+  final TimerMutationCoordinator? timerCoordinator;
   final bool showBackButton;
+
+  /// Whether the pane runs its own 1-second rebuild ticker. Disabled when
+  /// embedded in Home's wide layout, whose ticker already rebuilds the pane.
+  final bool enableTicker;
 
   @override
   State<TaskDetailPane> createState() => _TaskDetailPaneState();
@@ -82,30 +126,46 @@ class _TaskDetailPaneState extends State<TaskDetailPane>
   late Stream<TaskSummary?> _taskStream;
   late Stream<List<WorkSession>> _sessionsStream;
   late Stream<List<Topic>> _topicsStream;
-  late Stream<List<TaskSummary>> _allTasksStream;
 
   Timer? _ticker;
   bool _isVisible = true;
-  bool _isMutating = false;
+
+  late TimerMutationCoordinator _timerCoordinator;
+  late bool _ownsTimerCoordinator;
 
   TaskSummary? _latestSummary;
   List<Topic> _latestTopics = const [];
-  List<TaskSummary> _latestAllTasks = const [];
+  List<WorkSession> _latestSessions = const [];
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _ownsTimerCoordinator = widget.timerCoordinator == null;
+    _timerCoordinator = widget.timerCoordinator ?? TimerMutationCoordinator();
+    _timerCoordinator.addListener(_onTimerCoordinatorChanged);
     _initStreams();
+  }
+
+  void _onTimerCoordinatorChanged() {
+    if (mounted) setState(() {});
   }
 
   @override
   void didUpdateWidget(TaskDetailPane oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.timerCoordinator != widget.timerCoordinator) {
+      _timerCoordinator.removeListener(_onTimerCoordinatorChanged);
+      if (_ownsTimerCoordinator) _timerCoordinator.dispose();
+      _ownsTimerCoordinator = widget.timerCoordinator == null;
+      _timerCoordinator = widget.timerCoordinator ?? TimerMutationCoordinator();
+      _timerCoordinator.addListener(_onTimerCoordinatorChanged);
+    }
     if (oldWidget.service != widget.service ||
         oldWidget.taskId != widget.taskId) {
       _stopTicker();
       _latestSummary = null;
+      _latestSessions = const [];
       _initStreams();
     }
   }
@@ -114,8 +174,20 @@ class _TaskDetailPaneState extends State<TaskDetailPane>
     _taskStream = widget.service.watchTask(widget.taskId);
     _sessionsStream = widget.service.watchTaskSessions(widget.taskId);
     _topicsStream = widget.service.watchTopics();
-    _allTasksStream = widget.service.watchAllTasks();
+    // Deliberately no watchAllTasks subscription here: the toggle flow
+    // queries a fresh snapshot on demand, and Home already owns that stream
+    // in wide layouts.
   }
+
+  void _retryTaskStream() =>
+      setState(() => _taskStream = widget.service.watchTask(widget.taskId));
+
+  void _retrySessionsStream() => setState(
+    () => _sessionsStream = widget.service.watchTaskSessions(widget.taskId),
+  );
+
+  void _retryTopicsStream() =>
+      setState(() => _topicsStream = widget.service.watchTopics());
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
@@ -135,7 +207,7 @@ class _TaskDetailPaneState extends State<TaskDetailPane>
   }
 
   void _syncTicker(bool isRunning) {
-    if (isRunning && _isVisible) {
+    if (isRunning && _isVisible && widget.enableTicker) {
       _ticker ??= Timer.periodic(const Duration(seconds: 1), (_) {
         if (mounted) {
           setState(() {});
@@ -154,6 +226,8 @@ class _TaskDetailPaneState extends State<TaskDetailPane>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _timerCoordinator.removeListener(_onTimerCoordinatorChanged);
+    if (_ownsTimerCoordinator) _timerCoordinator.dispose();
     _stopTicker();
     super.dispose();
   }
@@ -166,87 +240,16 @@ class _TaskDetailPaneState extends State<TaskDetailPane>
       ..showSnackBar(SnackBar(content: Text(message)));
   }
 
-  TaskSummary? _findOtherRunningTask() {
-    for (final item in _latestAllTasks) {
-      if (item.isRunning && item.task.id != widget.taskId) {
-        return item;
-      }
-    }
-    return null;
-  }
-
-  Future<void> _handleToggleTimer(TaskSummary summary) async {
-    if (_isMutating) return;
-    setState(() => _isMutating = true);
-    try {
-      if (summary.isRunning) {
-        final result = await widget.service.stopActiveSession();
-        if (mounted) {
-          _showSnackBar(
-            formatAddedAndTotal(
-              added: result.addedDuration,
-              total: result.newTaskTotal,
-            ),
-          );
-        }
-        return;
-      }
-
-      final runningOther = _findOtherRunningTask();
-      if (runningOther != null) {
-        await _promptAndSwitch(runningOther, summary);
-        return;
-      }
-
-      try {
-        await widget.service.startTask(summary.task.id);
-      } on TimeTrackingException catch (error) {
-        if (error.code == TimeTrackingErrorCode.activeSessionExists &&
-            mounted) {
-          final currentRunning = _findOtherRunningTask();
-          if (currentRunning != null) {
-            await _promptAndSwitch(currentRunning, summary);
-          } else {
-            _showSnackBar(error.message);
-          }
-        } else if (mounted) {
-          _showSnackBar(error.message);
-        }
-      }
-    } on TimeTrackingException catch (error) {
-      if (mounted) {
-        _showSnackBar(error.message);
-      }
-    } catch (_) {
-      if (mounted) {
-        _showSnackBar('İşlem tamamlanamadı. Lütfen tekrar dene.');
-      }
-    } finally {
-      if (mounted) {
-        setState(() => _isMutating = false);
-      }
-    }
-  }
-
-  Future<void> _promptAndSwitch(
-    TaskSummary activeTask,
-    TaskSummary targetTask,
-  ) async {
-    final confirmed = await showSwitchTaskDialog(
+  Future<void> _handleToggleTimer(TaskSummary summary) {
+    return toggleTaskTimer(
       context: context,
-      activeTaskName: activeTask.task.name,
-      targetTaskName: targetTask.task.name,
+      service: widget.service,
+      coordinator: _timerCoordinator,
+      target: summary,
+      isMounted: () => mounted,
+      showSnackBar: _showSnackBar,
+      snapshotRunningTask: summary.isRunning ? summary : null,
     );
-    if (!confirmed || !mounted) return;
-    try {
-      await widget.service.switchActiveTask(targetTask.task.id);
-    } on TimeTrackingException catch (error) {
-      if (error.code == TimeTrackingErrorCode.noActiveSession) {
-        await widget.service.startTask(targetTask.task.id);
-      } else if (mounted) {
-        _showSnackBar(error.message);
-      }
-    }
   }
 
   Future<void> _handleMenuAction(
@@ -275,20 +278,64 @@ class _TaskDetailPaneState extends State<TaskDetailPane>
           );
           if (!confirmed || !mounted) return;
         }
+        if (!_timerCoordinator.tryBegin()) return;
         try {
-          await widget.service.completeTask(summary.task.id);
+          CompleteTaskResult result;
+          try {
+            result = await widget.service.completeTask(summary.task.id);
+          } on TimeTrackingException catch (error) {
+            if (error.code !=
+                TimeTrackingErrorCode.longSessionRequiresConfirmation) {
+              rethrow;
+            }
+            if (!mounted) return;
+            final longConfirmed = await showLongSessionConfirmationDialog(
+              context: context,
+            );
+            if (!longConfirmed || !mounted) return;
+            result = await widget.service.completeTask(
+              summary.task.id,
+              confirmLongSession: true,
+            );
+          }
+          if (mounted) {
+            final stopped = result.stopped;
+            _showSnackBar(
+              stopped == null
+                  ? 'Görev tamamlandı.'
+                  : formatAddedAndTotal(
+                      added: stopped.addedDuration,
+                      total: stopped.newTaskTotal,
+                    ),
+            );
+            widget.onTaskCompleted?.call();
+          }
         } on TimeTrackingException catch (error) {
           if (mounted) {
             _showSnackBar(error.message);
           }
+        } catch (_) {
+          if (mounted) {
+            _showSnackBar('İşlem tamamlanamadı. Lütfen tekrar dene.');
+          }
+        } finally {
+          _timerCoordinator.end();
         }
       case _TaskMenuAction.reopen:
+        if (!_timerCoordinator.tryBegin()) return;
         try {
           await widget.service.reopenTask(summary.task.id);
+          if (mounted) widget.onTaskReopened?.call();
         } on TimeTrackingException catch (error) {
           if (mounted) {
             _showSnackBar(error.message);
           }
+        } catch (_) {
+          if (mounted) {
+            _showSnackBar('İşlem tamamlanamadı. Lütfen tekrar dene.');
+          }
+        } finally {
+          _timerCoordinator.end();
         }
       case _TaskMenuAction.delete:
         final confirmed = await showDeleteTaskDialog(
@@ -297,6 +344,7 @@ class _TaskDetailPaneState extends State<TaskDetailPane>
           isRunning: summary.isRunning,
         );
         if (!confirmed || !mounted) return;
+        if (!_timerCoordinator.tryBegin()) return;
         try {
           await widget.service.deleteTask(summary.task.id);
           if (mounted) {
@@ -306,64 +354,118 @@ class _TaskDetailPaneState extends State<TaskDetailPane>
           if (mounted) {
             _showSnackBar(error.message);
           }
+        } catch (_) {
+          if (mounted) {
+            _showSnackBar('İşlem tamamlanamadı. Lütfen tekrar dene.');
+          }
+        } finally {
+          _timerCoordinator.end();
         }
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    return StreamBuilder<List<TaskSummary>>(
-      stream: _allTasksStream,
-      builder: (context, allTasksSnapshot) {
-        if (allTasksSnapshot.hasData) {
-          _latestAllTasks = allTasksSnapshot.data!;
+    return StreamBuilder<List<Topic>>(
+      stream: _topicsStream,
+      builder: (context, topicsSnapshot) {
+        if (topicsSnapshot.hasData) {
+          _latestTopics = topicsSnapshot.data!;
         }
-        return StreamBuilder<List<Topic>>(
-          stream: _topicsStream,
-          builder: (context, topicsSnapshot) {
-            if (topicsSnapshot.hasData) {
-              _latestTopics = topicsSnapshot.data!;
+        final taskContent = StreamBuilder<TaskSummary?>(
+          stream: _taskStream,
+          builder: (context, taskSnapshot) {
+            if (taskSnapshot.connectionState == ConnectionState.waiting &&
+                !taskSnapshot.hasData &&
+                _latestSummary == null) {
+              return _buildPlaceholder(const CircularProgressIndicator());
             }
-            return StreamBuilder<TaskSummary?>(
-              stream: _taskStream,
-              builder: (context, taskSnapshot) {
-                if (taskSnapshot.connectionState == ConnectionState.waiting &&
-                    !taskSnapshot.hasData) {
-                  return _buildPlaceholder(const CircularProgressIndicator());
+
+            if (taskSnapshot.hasData) {
+              _latestSummary = taskSnapshot.data;
+            }
+            // A stream error is not the same as "task deleted": keep the
+            // last valid summary visible under a retry banner, and show
+            // a full error with retry when nothing was ever loaded.
+            final summary = taskSnapshot.hasError
+                ? _latestSummary
+                : taskSnapshot.data;
+            _syncTicker(summary?.isRunning ?? false);
+
+            if (taskSnapshot.hasError && summary == null) {
+              return _buildPlaceholder(
+                StreamErrorView(
+                  message: 'Görev yüklenirken bir hata oluştu.',
+                  onRetry: _retryTaskStream,
+                ),
+              );
+            }
+
+            if (summary == null) {
+              return _buildPlaceholder(
+                const Padding(
+                  padding: EdgeInsets.all(24),
+                  child: Text(
+                    'Görev bulunamadı veya silindi.',
+                    textAlign: TextAlign.center,
+                  ),
+                ),
+              );
+            }
+
+            return StreamBuilder<List<WorkSession>>(
+              stream: _sessionsStream,
+              builder: (context, sessionsSnapshot) {
+                if (sessionsSnapshot.hasData) {
+                  _latestSessions = [...sessionsSnapshot.data!]
+                    ..sort((a, b) => b.startedAtUtc.compareTo(a.startedAtUtc));
                 }
-
-                final summary = taskSnapshot.data;
-                _latestSummary = summary;
-                _syncTicker(summary?.isRunning ?? false);
-
-                if (summary == null) {
-                  return _buildPlaceholder(
-                    const Padding(
-                      padding: EdgeInsets.all(24),
-                      child: Text(
-                        'Görev bulunamadı veya silindi.',
-                        textAlign: TextAlign.center,
-                      ),
+                final sessions = _latestSessions;
+                final body = _buildDetailBody(
+                  context: context,
+                  summary: summary,
+                  sessions: sessions,
+                  sessionsLoadError: sessionsSnapshot.hasError,
+                );
+                final banners = <Widget>[];
+                if (taskSnapshot.hasError) {
+                  banners.add(
+                    StreamErrorBanner(
+                      message: 'Görev güncellenemedi. Son durum gösteriliyor.',
+                      onRetry: _retryTaskStream,
                     ),
                   );
                 }
-
-                return StreamBuilder<List<WorkSession>>(
-                  stream: _sessionsStream,
-                  builder: (context, sessionsSnapshot) {
-                    final sessions = [
-                      ...(sessionsSnapshot.data ?? const <WorkSession>[]),
-                    ]..sort((a, b) => b.startedAtUtc.compareTo(a.startedAtUtc));
-                    return _buildDetailBody(
-                      context: context,
-                      summary: summary,
-                      sessions: sessions,
-                    );
-                  },
+                if (sessionsSnapshot.hasError) {
+                  banners.add(
+                    StreamErrorBanner(
+                      message: 'Oturum geçmişi güncellenemedi. Son durum gösteriliyor.',
+                      onRetry: _retrySessionsStream,
+                    ),
+                  );
+                }
+                if (banners.isEmpty) return body;
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    ...banners,
+                    Expanded(child: body),
+                  ],
                 );
               },
             );
           },
+        );
+        if (!topicsSnapshot.hasError) return taskContent;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            StreamErrorBanner(
+              message: 'Konular güncellenemedi. Son durum gösteriliyor.',
+              onRetry: _retryTopicsStream,
+            ),
+            Expanded(child: taskContent),
+          ],
         );
       },
     );
@@ -383,6 +485,7 @@ class _TaskDetailPaneState extends State<TaskDetailPane>
     required BuildContext context,
     required TaskSummary summary,
     required List<WorkSession> sessions,
+    bool sessionsLoadError = false,
   }) {
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
@@ -471,113 +574,188 @@ class _TaskDetailPaneState extends State<TaskDetailPane>
               ),
             ),
             Expanded(
-              child: ListView(
+              child: CustomScrollView(
                 key: ValueKey(summary.task.id),
-                padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
-                children: [
-                  if (summary.topic case final topic?)
-                    Text(
-                      topic.name,
-                      textAlign: TextAlign.center,
-                      style: secondary,
-                    ),
-                  const SizedBox(height: 32),
-                  Text(
-                    'Toplam süre',
-                    textAlign: TextAlign.center,
-                    style: secondary,
-                  ),
-                  const SizedBox(height: 8),
-                  FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text(
-                      formatDuration(totalDuration),
-                      style: textTheme.displayMedium?.copyWith(
-                        fontSize: 50,
-                        fontWeight: FontWeight.w300,
-                        color: colorScheme.onSurface,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                  ),
-                  if (active != null) ...[
-                    const SizedBox(height: 8),
-                    Text(
-                      'Sayaç açık · ${formatElapsed(active.durationAt(nowUtc))}',
-                      textAlign: TextAlign.center,
-                      style: textTheme.bodyLarge?.copyWith(
-                        color: colorScheme.primary,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                  ],
-                  const SizedBox(height: 22),
-                  Center(
-                    child: summary.task.isCompleted
-                        ? DecoratedBox(
-                            decoration: ShapeDecoration(
-                              color: colorScheme.surfaceContainerHigh,
-                              shape: const StadiumBorder(),
+                slivers: [
+                  SliverPadding(
+                    padding: const EdgeInsets.fromLTRB(20, 0, 20, 0),
+                    sliver: SliverToBoxAdapter(
+                      child: Column(
+                        children: [
+                          if (summary.topic case final topic?)
+                            Text(
+                              topic.name,
+                              textAlign: TextAlign.center,
+                              style: secondary,
                             ),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 16,
-                                vertical: 9,
+                          if (summary.hasInvalidSessions) ...[
+                            const SizedBox(height: 12),
+                            Semantics(
+                              liveRegion: true,
+                              child: Container(
+                                width: double.infinity,
+                                padding: const EdgeInsets.all(12),
+                                decoration: BoxDecoration(
+                                  color: colorScheme.errorContainer,
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      Icons.warning_amber_rounded,
+                                      size: 20,
+                                      color: colorScheme.onErrorContainer,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        'Bazı oturum kayıtları tutarsız görünüyor '
+                                        '(ör. bitiş başlangıçtan önce veya gelecekte). '
+                                        'Saatini kontrol edip oturumları düzenleyebilirsin.',
+                                        style: TextStyle(
+                                          color: colorScheme.onErrorContainer,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ),
-                              child: Text(
-                                'Tamamlandı',
-                                style: textTheme.labelLarge?.copyWith(
+                            ),
+                          ],
+                          const SizedBox(height: 32),
+                          Text(
+                            'Toplam süre',
+                            textAlign: TextAlign.center,
+                            style: secondary,
+                          ),
+                          const SizedBox(height: 8),
+                          // No FittedBox shrink: at large text scales the total
+                          // wraps onto multiple lines instead of being scaled down.
+                          Text(
+                            formatDuration(totalDuration),
+                            textAlign: TextAlign.center,
+                            style: textTheme.displayMedium?.copyWith(
+                              fontSize: 50,
+                              fontWeight: FontWeight.w300,
+                              color: colorScheme.onSurface,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                          ),
+                          if (active != null) ...[
+                            const SizedBox(height: 8),
+                            if (nowUtc.isBefore(active.startedAtUtc))
+                              Semantics(
+                                liveRegion: true,
+                                child: Text(
+                                  'Sayaç açık · Cihaz saati geri alınmış olabilir; '
+                                  'süre şu an ilerlemiyor görünüyor.',
+                                  textAlign: TextAlign.center,
+                                  style: textTheme.bodyLarge?.copyWith(
+                                    color: colorScheme.error,
+                                  ),
+                                ),
+                              )
+                            else
+                              Text(
+                                'Sayaç açık · ${formatElapsed(active.durationAt(nowUtc))}',
+                                textAlign: TextAlign.center,
+                                style: textTheme.bodyLarge?.copyWith(
                                   color: colorScheme.primary,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              ),
+                          ],
+                          const SizedBox(height: 22),
+                          Center(
+                            child: summary.task.isCompleted
+                                ? DecoratedBox(
+                                    decoration: ShapeDecoration(
+                                      color: colorScheme.surfaceContainerHigh,
+                                      shape: const StadiumBorder(),
+                                    ),
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 16,
+                                        vertical: 9,
+                                      ),
+                                      child: Text(
+                                        'Tamamlandı',
+                                        style: textTheme.labelLarge?.copyWith(
+                                          color: colorScheme.primary,
+                                        ),
+                                      ),
+                                    ),
+                                  )
+                                : TimerActionButton(
+                                    taskName: summary.task.name,
+                                    isRunning: summary.isRunning,
+                                    isBusy: _timerCoordinator.isMutating,
+                                    onPressed: () =>
+                                        _handleToggleTimer(summary),
+                                  ),
+                          ),
+                          const SizedBox(height: 16),
+                          const Divider(height: 1, thickness: 0),
+                          const SizedBox(height: 22),
+                          Semantics(
+                            header: true,
+                            child: Text(
+                              'Çalışma geçmişi',
+                              style: textTheme.titleMedium?.copyWith(
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                        ],
+                      ),
+                    ),
+                  ),
+                  SliverPadding(
+                    padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
+                    sliver: sessions.isEmpty
+                        ? SliverToBoxAdapter(
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 16),
+                              child: Text(
+                                sessionsLoadError
+                                    ? 'Oturum geçmişi yüklenemedi.'
+                                    : 'Henüz oturum kaydı yok.',
+                                style: textTheme.bodyMedium?.copyWith(
+                                  color: colorScheme.onSurfaceVariant,
                                 ),
                               ),
                             ),
                           )
-                        : TimerActionButton(
-                            taskName: summary.task.name,
-                            isRunning: summary.isRunning,
-                            isBusy: _isMutating,
-                            onPressed: () => _handleToggleTimer(summary),
+                        : SliverList.builder(
+                            itemCount: sessions.length,
+                            itemBuilder: (context, index) {
+                              final session = sessions[index];
+                              return Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  _SessionListItem(
+                                    key: ValueKey('session_${session.id}'),
+                                    session: session,
+                                    nowUtc: nowUtc,
+                                    onTap: () => showEditSessionDialog(
+                                      context: context,
+                                      service: widget.service,
+                                      clock: widget.clock,
+                                      session: session,
+                                    ),
+                                  ),
+                                  if (index < sessions.length - 1)
+                                    const Divider(height: 1, thickness: 0),
+                                ],
+                              );
+                            },
                           ),
                   ),
-                  const SizedBox(height: 16),
-                  const Divider(height: 1, thickness: 0),
-                  const SizedBox(height: 22),
-                  Semantics(
-                    header: true,
-                    child: Text(
-                      'Çalışma geçmişi',
-                      style: textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  if (sessions.isEmpty)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 16),
-                      child: Text(
-                        'Henüz oturum kaydı yok.',
-                        style: textTheme.bodyMedium?.copyWith(
-                          color: colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                    )
-                  else
-                    for (final session in sessions) ...[
-                      _SessionListItem(
-                        key: ValueKey('session_${session.id}'),
-                        session: session,
-                        nowUtc: nowUtc,
-                        onTap: () => showEditSessionDialog(
-                          context: context,
-                          service: widget.service,
-                          clock: widget.clock,
-                          session: session,
-                        ),
-                      ),
-                      if (session != sessions.last)
-                        const Divider(height: 1, thickness: 0),
-                    ],
                 ],
               ),
             ),
@@ -632,7 +810,7 @@ class _SessionListItem extends StatelessWidget {
 
     return Semantics(
       button: true,
-      hint: 'Oturumu düzenlemek için dokunun',
+      hint: 'Oturumu düzenlemek için seçin',
       child: InkWell(
         onTap: onTap,
         child: Padding(

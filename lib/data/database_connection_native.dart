@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:drift/drift.dart';
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:drift_flutter/drift_flutter.dart';
 import 'package:jkgoingx/data/backup_exclusion.dart';
 import 'package:path_provider/path_provider.dart';
@@ -35,16 +36,33 @@ DatabaseConnection openAppDatabaseConnection({
 Future<String> prepareDatabasePath(
   Directory supportDir,
   String databaseName, {
-  void Function(String, {required bool isDirectory}) exclude =
+  bool Function(String, {required bool isDirectory}) exclude =
       excludePathFromBackup,
 }) async {
+  bool excluded(String path, {required bool isDirectory}) {
+    try {
+      return exclude(path, isDirectory: isDirectory);
+    } catch (_) {
+      return false;
+    }
+  }
+
   final dbDir = Directory.fromUri(supportDir.uri.resolve('$databaseName/'));
   await dbDir.create(recursive: true);
-  exclude(dbDir.path, isDirectory: true);
+  // A failed backup-exclusion must be visible, but must never block opening.
+  if (!excluded(dbDir.path, isDirectory: true) &&
+      (Platform.isIOS || Platform.isMacOS)) {
+    debugPrint(
+      'JKGoingX: database directory could not be excluded from backup',
+    );
+  }
 
   final dbFile = File.fromUri(dbDir.uri.resolve('$databaseName.sqlite'));
   // File.create leaves existing contents intact.
   await dbFile.create();
-  exclude(dbFile.path, isDirectory: false);
+  if (!excluded(dbFile.path, isDirectory: false) &&
+      (Platform.isIOS || Platform.isMacOS)) {
+    debugPrint('JKGoingX: database file could not be excluded from backup');
+  }
   return dbFile.path;
 }

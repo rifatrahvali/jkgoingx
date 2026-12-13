@@ -1,5 +1,5 @@
 name: jkgoingx
-description: "A new Flutter project."
+description: "JKGoingX — görevlere ayırdığın toplam süreyi yalnızca cihazında izleyen çevrimdışı zaman takibi."
 # The following line prevents the package from being accidentally published to
 # pub.dev using `flutter pub publish`. This is preferred for private packages.
 publish_to: 'none' # Remove this line if you wish to publish to pub.dev
@@ -32,17 +32,15 @@ dependencies:
     sdk: flutter
   material_ui: ^1.1.0
 
-  # The following adds the Cupertino Icons font to your application.
-  # Use with the CupertinoIcons class for iOS style icons.
-  cupertino_icons: ^1.0.8
   drift: ^2.36.0
   drift_flutter: ^0.3.1
-  sqlite3_flutter_libs: ^0.6.0+eol
   path_provider: ^2.1.6
   uuid: ^4.7.0
 
 dev_dependencies:
   flutter_test:
+    sdk: flutter
+  integration_test:
     sdk: flutter
 
   # The "flutter_lints" package below contains a set of recommended lints to

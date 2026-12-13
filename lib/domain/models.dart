@@ -61,12 +61,21 @@ class TaskSummary {
     required this.topic,
     required this.completedDuration,
     required this.activeSession,
+    this.invalidSessionCount = 0,
   });
 
   final TaskItem task;
   final Topic? topic;
   final Duration completedDuration;
   final WorkSession? activeSession;
+
+  /// Sessions stored in an inconsistent state (e.g. end before start, a
+  /// future-dated end, or more than one active session). They are still
+  /// shown/counted as before, but the UI must surface this instead of
+  /// silently masking the corruption.
+  final int invalidSessionCount;
+
+  bool get hasInvalidSessions => invalidSessionCount > 0;
 
   bool get isRunning => activeSession != null;
 
@@ -89,6 +98,28 @@ class StopSessionResult {
   final Duration newTaskTotal;
 }
 
+/// Result returned when switching from one running task to another: the
+/// stopped session's contribution (same shape as a plain stop) plus the
+/// newly started session, so the UI can give identical feedback on all paths.
+class SwitchActiveTaskResult {
+  const SwitchActiveTaskResult({
+    required this.newSession,
+    required this.stopped,
+  });
+
+  final WorkSession newSession;
+  final StopSessionResult stopped;
+}
+
+/// Result returned when completing a task. [stopped] is non-null only when
+/// completion also stopped a running session.
+class CompleteTaskResult {
+  const CompleteTaskResult({required this.taskId, required this.stopped});
+
+  final String taskId;
+  final StopSessionResult? stopped;
+}
+
 /// Error codes for domain-level time tracking failures.
 enum TimeTrackingErrorCode {
   emptyName,
@@ -101,6 +132,8 @@ enum TimeTrackingErrorCode {
   sessionOverlap,
   clockSkewDetected,
   storageFailure,
+  duplicateTopicName,
+  longSessionRequiresConfirmation,
 }
 
 /// Domain exception with a localized Turkish message for UI display.

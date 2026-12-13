@@ -26,11 +26,13 @@ class JkGoingXApp extends StatelessWidget {
       themeMode: ThemeMode.system,
       theme: _buildTheme(Brightness.light),
       darkTheme: _buildTheme(Brightness.dark),
+      highContrastTheme: _buildTheme(Brightness.light, highContrast: true),
+      highContrastDarkTheme: _buildTheme(Brightness.dark, highContrast: true),
       home: HomeScreen(service: service, clock: clock),
     );
   }
 
-  ThemeData _buildTheme(Brightness brightness) {
+  ThemeData _buildTheme(Brightness brightness, {bool highContrast = false}) {
     // Shared with the original SwiftUI TaskTheme.
     final dark = brightness == Brightness.dark;
     Color tone(int light, int night) => Color(dark ? night : light);
@@ -41,27 +43,31 @@ class JkGoingXApp extends StatelessWidget {
     final divider = tone(0xFFE6E4DF, 0xFF262522);
     final pill = tone(0xFFEFECE8, 0xFF242320);
     final peach = tone(0xFFFFE4D1, 0xFF50321F);
-    final colors =
-        ColorScheme.fromSeed(
-          seedColor: const Color(0xFFFF9E5E),
-          brightness: brightness,
-        ).copyWith(
-          surface: background,
-          surfaceContainerLowest: panel,
-          surfaceContainerLow: panel,
-          surfaceContainer: panel,
-          surfaceContainerHigh: pill,
-          surfaceContainerHighest: dark ? const Color(0xFF47443F) : pill,
-          onSurface: ink,
-          onSurfaceVariant: tone(0xFF61605C, 0xFF8E8D88),
-          outlineVariant: divider,
-          primary: accent,
-          primaryContainer: peach,
-          onPrimaryContainer: ink,
-          secondaryContainer: peach,
-          onSecondaryContainer: ink,
-          surfaceTint: Colors.transparent,
-        );
+    final colors = highContrast
+        ? (dark
+                  ? const ColorScheme.highContrastDark()
+                  : const ColorScheme.highContrastLight())
+              .copyWith(primary: accent)
+        : ColorScheme.fromSeed(
+            seedColor: const Color(0xFFFF9E5E),
+            brightness: brightness,
+          ).copyWith(
+            surface: background,
+            surfaceContainerLowest: panel,
+            surfaceContainerLow: panel,
+            surfaceContainer: panel,
+            surfaceContainerHigh: pill,
+            surfaceContainerHighest: dark ? const Color(0xFF47443F) : pill,
+            onSurface: ink,
+            onSurfaceVariant: tone(0xFF61605C, 0xFF8E8D88),
+            outlineVariant: divider,
+            primary: accent,
+            primaryContainer: peach,
+            onPrimaryContainer: ink,
+            secondaryContainer: peach,
+            onSecondaryContainer: ink,
+            surfaceTint: Colors.transparent,
+          );
     return ThemeData(
       useMaterial3: true,
       colorScheme: colors,

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:drift/drift.dart';
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:jkgoingx/data/app_database.dart';
 import 'package:jkgoingx/domain/clock.dart';
 import 'package:jkgoingx/domain/models.dart';
@@ -14,19 +15,21 @@ import 'package:uuid/uuid.dart';
 /// concurrent taps/clicks cannot produce duplicate active sessions or partial
 /// state.
 class DriftTimeTrackingService implements TimeTrackingService {
-  DriftTimeTrackingService(
-    this._db, {
-    Clock? clock,
-    Uuid? uuid,
-  }) : _clock = clock ?? const SystemClock(),
-       _uuid = uuid ?? const Uuid();
+  DriftTimeTrackingService(this._db, {Clock? clock, Uuid? uuid})
+    : _clock = clock ?? const SystemClock(),
+      _uuid = uuid ?? const Uuid();
 
   final AppDatabase _db;
   final Clock _clock;
   final Uuid _uuid;
 
   Future<void> _writeTail = Future<void>.value();
-  bool _isDisposed = false;
+  bool _acceptingWrites = true;
+  Future<void>? _disposeFuture;
+
+  /// A running session longer than this is treated as a suspected forward
+  /// clock jump and requires explicit user confirmation before it is stored.
+  static const Duration _longSessionThreshold = Duration(hours: 24);
 
   @override
   Stream<List<Topic>> watchTopics() {
@@ -40,15 +43,108 @@ class DriftTimeTrackingService implements TimeTrackingService {
 
   @override
   Stream<List<TaskSummary>> watchAllTasks() {
-    return _buildTaskSummaryQuery().watch().map(_groupTaskRows);
+    return _watchTaskSummaries();
   }
 
   @override
   Stream<TaskSummary?> watchTask(String taskId) {
-    return _buildTaskSummaryQuery(taskId: taskId).watch().map((rows) {
-      final grouped = _groupTaskRows(rows);
-      return grouped.isEmpty ? null : grouped.first;
-    });
+    return _watchTaskSummaries(taskId)
+        .map((summaries) => summaries.isEmpty ? null : summaries.first);
+  }
+
+  /// Task summaries with totals aggregated in SQL (`SUM` over finished
+  /// sessions) instead of loading the whole session history into Dart on
+  /// every emission. Session rows remain the single source of truth; the
+  /// active session is picked by a scalar subquery (latest starter).
+  Stream<List<TaskSummary>> _watchTaskSummaries([String? taskId]) {
+    final sql =
+        '''
+SELECT
+  t.id AS task_id,
+  t.name AS task_name,
+  t.topic_id AS task_topic_id,
+  t.created_at AS task_created_at,
+  t.completed_at AS task_completed_at,
+  tp.id AS topic_id,
+  tp.name AS topic_name,
+  tp.created_at AS topic_created_at,
+  COALESCE(SUM(CASE
+    WHEN s.ended_at IS NOT NULL AND s.ended_at >= s.started_at
+    THEN s.ended_at - s.started_at ELSE 0 END), 0) AS completed_ms,
+  COALESCE(SUM(CASE
+    WHEN s.ended_at IS NOT NULL AND s.ended_at < s.started_at
+    THEN 1 ELSE 0 END), 0) AS invalid_count,
+  COUNT(CASE WHEN s.ended_at IS NULL THEN 1 END) AS active_count,
+  MAX(s.ended_at) AS max_ended_at,
+  (SELECT a.id FROM sessions a
+    WHERE a.task_id = t.id AND a.ended_at IS NULL
+    ORDER BY a.started_at DESC, a.id DESC LIMIT 1) AS active_id,
+  (SELECT a.started_at FROM sessions a
+    WHERE a.task_id = t.id AND a.ended_at IS NULL
+    ORDER BY a.started_at DESC, a.id DESC LIMIT 1) AS active_started_at
+FROM tasks t
+LEFT JOIN topics tp ON tp.id = t.topic_id
+LEFT JOIN sessions s ON s.task_id = t.id
+${taskId == null ? '' : 'WHERE t.id = ?'}
+GROUP BY t.id, tp.id
+ORDER BY t.created_at ASC, t.id ASC
+''';
+    return _db
+        .customSelect(
+          sql,
+          variables: [if (taskId != null) Variable<String>(taskId)],
+          readsFrom: {_db.tasks, _db.topics, _db.sessions},
+        )
+        .watch()
+        .map(_mapSummaryRows);
+  }
+
+  List<TaskSummary> _mapSummaryRows(List<QueryRow> rows) {
+    final nowMs = _nowUtcMs();
+    int readInt(QueryRow row, String column) => row.read<int>(column);
+    final summaries = rows.map((row) {
+      final taskId = row.read<String>('task_id');
+      final topicId = row.readNullable<String>('topic_id');
+      final activeId = row.readNullable<String>('active_id');
+      final activeCount = readInt(row, 'active_count');
+      var invalid = readInt(row, 'invalid_count');
+      if (activeCount > 1) {
+        invalid += activeCount - 1;
+      }
+      final maxEnded = row.readNullable<int>('max_ended_at');
+      if (maxEnded != null && maxEnded > nowMs) {
+        invalid++;
+      }
+      final completedAt = row.readNullable<int>('task_completed_at');
+      return TaskSummary(
+        task: TaskItem(
+          id: taskId,
+          name: row.read<String>('task_name'),
+          topicId: row.readNullable<String>('task_topic_id'),
+          createdAtUtc: _fromUtcMs(readInt(row, 'task_created_at')),
+          completedAtUtc: completedAt == null ? null : _fromUtcMs(completedAt),
+        ),
+        topic: topicId == null
+            ? null
+            : Topic(
+                id: topicId,
+                name: row.read<String>('topic_name'),
+                createdAtUtc: _fromUtcMs(readInt(row, 'topic_created_at')),
+              ),
+        completedDuration: Duration(milliseconds: readInt(row, 'completed_ms')),
+        activeSession: activeId == null
+            ? null
+            : WorkSession(
+                id: activeId,
+                taskId: taskId,
+                startedAtUtc: _fromUtcMs(readInt(row, 'active_started_at')),
+                endedAtUtc: null,
+              ),
+        invalidSessionCount: invalid,
+      );
+    }).toList();
+    summaries.sort(_compareTaskSummaries);
+    return summaries;
   }
 
   @override
@@ -65,20 +161,69 @@ class DriftTimeTrackingService implements TimeTrackingService {
   @override
   Future<Topic> createTopic(String name) {
     return _runInWriteTransaction(() async {
-      final trimmed = _requireNonEmptyName(
-        name,
-        'Konu adı boş bırakılamaz.',
-      );
+      final trimmed = _requireNonEmptyName(name, 'Konu adı boş bırakılamaz.');
+      final existing = await _findTopicByNormalizedName(trimmed);
+      if (existing != null) {
+        return _mapTopic(existing);
+      }
       final nowMs = _nowUtcMs();
       final id = _uuid.v4();
-      await _db.into(_db.topics).insert(
-        TopicsCompanion.insert(id: id, name: trimmed, createdAt: nowMs),
+      await _db
+          .into(_db.topics)
+          .insert(
+            TopicsCompanion.insert(id: id, name: trimmed, createdAt: nowMs),
+          );
+      return Topic(id: id, name: trimmed, createdAtUtc: _fromUtcMs(nowMs));
+    });
+  }
+
+  @override
+  Future<void> renameTopic(String topicId, String newName) {
+    return _runInWriteTransaction(() async {
+      final trimmed = _requireNonEmptyName(
+        newName,
+        'Konu adı boş bırakılamaz.',
       );
-      return Topic(
-        id: id,
-        name: trimmed,
-        createdAtUtc: _fromUtcMs(nowMs),
-      );
+      final topic = await _requireTopicRow(topicId);
+      if (_normalizeTopicName(topic.name) == _normalizeTopicName(trimmed)) {
+        return;
+      }
+      final clash = await _findTopicByNormalizedName(trimmed);
+      if (clash != null && clash.id != topicId) {
+        throw const TimeTrackingException(
+          TimeTrackingErrorCode.duplicateTopicName,
+          'Bu ada sahip başka bir konu zaten var.',
+        );
+      }
+      final updated =
+          await (_db.update(_db.topics)..where((t) => t.id.equals(topicId)))
+              .write(TopicsCompanion(name: Value(trimmed)));
+      if (updated == 0) {
+        throw const TimeTrackingException(
+          TimeTrackingErrorCode.notFound,
+          'Konu bulunamadı.',
+        );
+      }
+    });
+  }
+
+  @override
+  Future<void> deleteTopic(String topicId) {
+    return _runInWriteTransaction(() async {
+      await _requireTopicRow(topicId);
+      // Explicitly detach tasks instead of relying on FK SET NULL alone
+      // (foreign keys are not guaranteed on every platform/backend).
+      await (_db.update(_db.tasks)..where((t) => t.topicId.equals(topicId)))
+          .write(const TasksCompanion(topicId: Value(null)));
+      final deleted = await (_db.delete(
+        _db.topics,
+      )..where((t) => t.id.equals(topicId))).go();
+      if (deleted == 0) {
+        throw const TimeTrackingException(
+          TimeTrackingErrorCode.notFound,
+          'Konu bulunamadı.',
+        );
+      }
     });
   }
 
@@ -100,14 +245,16 @@ class DriftTimeTrackingService implements TimeTrackingService {
         nowMs: nowMs,
       );
       final id = _uuid.v4();
-      await _db.into(_db.tasks).insert(
-        TasksCompanion.insert(
-          id: id,
-          name: trimmedName,
-          topicId: Value(resolvedTopicId),
-          createdAt: nowMs,
-        ),
-      );
+      await _db
+          .into(_db.tasks)
+          .insert(
+            TasksCompanion.insert(
+              id: id,
+              name: trimmedName,
+              topicId: Value(resolvedTopicId),
+              createdAt: nowMs,
+            ),
+          );
       return TaskItem(
         id: id,
         name: trimmedName,
@@ -172,14 +319,13 @@ class DriftTimeTrackingService implements TimeTrackingService {
       }
 
       final nowMs = _nowUtcMs();
+      await _ensureStartDoesNotOverlapFinished(nowMs);
       final id = _uuid.v4();
-      await _db.into(_db.sessions).insert(
-        SessionsCompanion.insert(
-          id: id,
-          taskId: taskId,
-          startedAt: nowMs,
-        ),
-      );
+      await _db
+          .into(_db.sessions)
+          .insert(
+            SessionsCompanion.insert(id: id, taskId: taskId, startedAt: nowMs),
+          );
       return WorkSession(
         id: id,
         taskId: taskId,
@@ -190,13 +336,20 @@ class DriftTimeTrackingService implements TimeTrackingService {
   }
 
   @override
-  Future<StopSessionResult> stopActiveSession() {
+  Future<StopSessionResult> stopActiveSession({
+    bool confirmLongSession = false,
+  }) {
     return _runInWriteTransaction(() async {
       final active = await _requireSingleActiveSessionRow(
         noActiveMessage: 'Durdurulacak etkin bir oturum bulunamadı.',
       );
       final nowMs = _nowUtcMs();
       _ensureNoClockSkew(startedAtMs: active.startedAt, endedAtMs: nowMs);
+      _ensureNotSuspiciouslyLong(
+        startedAtMs: active.startedAt,
+        endedAtMs: nowMs,
+        confirmed: confirmLongSession,
+      );
 
       await (_db.update(_db.sessions)..where((s) => s.id.equals(active.id)))
           .write(SessionsCompanion(endedAt: Value(nowMs)));
@@ -231,7 +384,10 @@ class DriftTimeTrackingService implements TimeTrackingService {
   }
 
   @override
-  Future<WorkSession> switchActiveTask(String newTaskId) {
+  Future<SwitchActiveTaskResult> switchActiveTask(
+    String newTaskId, {
+    bool confirmLongSession = false,
+  }) {
     return _runInWriteTransaction(() async {
       final newTask = await _requireTaskRow(
         newTaskId,
@@ -256,24 +412,62 @@ class DriftTimeTrackingService implements TimeTrackingService {
 
       final switchMs = _nowUtcMs();
       _ensureNoClockSkew(startedAtMs: active.startedAt, endedAtMs: switchMs);
+      _ensureNotSuspiciouslyLong(
+        startedAtMs: active.startedAt,
+        endedAtMs: switchMs,
+        confirmed: confirmLongSession,
+      );
+      await _ensureStartDoesNotOverlapFinished(
+        switchMs,
+        excludeSessionId: active.id,
+      );
 
       await (_db.update(_db.sessions)..where((s) => s.id.equals(active.id)))
           .write(SessionsCompanion(endedAt: Value(switchMs)));
 
       final newSessionId = _uuid.v4();
-      await _db.into(_db.sessions).insert(
-        SessionsCompanion.insert(
+      await _db
+          .into(_db.sessions)
+          .insert(
+            SessionsCompanion.insert(
+              id: newSessionId,
+              taskId: newTaskId,
+              startedAt: switchMs,
+            ),
+          );
+
+      final stoppedSession = WorkSession(
+        id: active.id,
+        taskId: active.taskId,
+        startedAtUtc: _fromUtcMs(active.startedAt),
+        endedAtUtc: _fromUtcMs(switchMs),
+      );
+      final oldTaskSessions = await (_db.select(
+        _db.sessions,
+      )..where((s) => s.taskId.equals(active.taskId))).get();
+      var oldTotalMs = 0;
+      for (final session in oldTaskSessions) {
+        final endedAt = session.endedAt;
+        if (endedAt != null) {
+          final diff = endedAt - session.startedAt;
+          if (diff > 0) {
+            oldTotalMs += diff;
+          }
+        }
+      }
+
+      return SwitchActiveTaskResult(
+        newSession: WorkSession(
           id: newSessionId,
           taskId: newTaskId,
-          startedAt: switchMs,
+          startedAtUtc: _fromUtcMs(switchMs),
+          endedAtUtc: null,
         ),
-      );
-
-      return WorkSession(
-        id: newSessionId,
-        taskId: newTaskId,
-        startedAtUtc: _fromUtcMs(switchMs),
-        endedAtUtc: null,
+        stopped: StopSessionResult(
+          stoppedSession: stoppedSession,
+          addedDuration: Duration(milliseconds: switchMs - active.startedAt),
+          newTaskTotal: Duration(milliseconds: oldTotalMs),
+        ),
       );
     });
   }
@@ -328,7 +522,8 @@ class DriftTimeTrackingService implements TimeTrackingService {
                   (s) =>
                       s.id.equals(sessionId).not() &
                       s.startedAt.isSmallerThanValue(endMs) &
-                      (s.endedAt.isNull() | s.endedAt.isBiggerThanValue(startMs)),
+                      (s.endedAt.isNull() |
+                          s.endedAt.isBiggerThanValue(startMs)),
                 )
                 ..limit(1))
               .get();
@@ -339,13 +534,11 @@ class DriftTimeTrackingService implements TimeTrackingService {
         );
       }
 
-      await (_db.update(_db.sessions)..where((s) => s.id.equals(sessionId)))
-          .write(
-            SessionsCompanion(
-              startedAt: Value(startMs),
-              endedAt: Value(endMs),
-            ),
-          );
+      await (_db.update(
+        _db.sessions,
+      )..where((s) => s.id.equals(sessionId))).write(
+        SessionsCompanion(startedAt: Value(startMs), endedAt: Value(endMs)),
+      );
     });
   }
 
@@ -365,7 +558,10 @@ class DriftTimeTrackingService implements TimeTrackingService {
   }
 
   @override
-  Future<void> completeTask(String taskId) {
+  Future<CompleteTaskResult> completeTask(
+    String taskId, {
+    bool confirmLongSession = false,
+  }) {
     return _runInWriteTransaction(() async {
       final task = await _requireTaskRow(taskId);
       if (task.completedAt != null) {
@@ -376,21 +572,58 @@ class DriftTimeTrackingService implements TimeTrackingService {
       }
 
       final nowMs = _nowUtcMs();
-      final activeTaskSessions =
-          await (_db.select(_db.sessions)..where(
-                (s) => s.taskId.equals(taskId) & s.endedAt.isNull(),
-              ))
-              .get();
+      final activeTaskSessions = await (_db.select(
+        _db.sessions,
+      )..where((s) => s.taskId.equals(taskId) & s.endedAt.isNull())).get();
 
+      StopSessionResult? stopped;
       for (final active in activeTaskSessions) {
         _ensureNoClockSkew(startedAtMs: active.startedAt, endedAtMs: nowMs);
+        _ensureNotSuspiciouslyLong(
+          startedAtMs: active.startedAt,
+          endedAtMs: nowMs,
+          confirmed: confirmLongSession,
+        );
         await (_db.update(_db.sessions)..where((s) => s.id.equals(active.id)))
             .write(SessionsCompanion(endedAt: Value(nowMs)));
+        stopped = StopSessionResult(
+          stoppedSession: WorkSession(
+            id: active.id,
+            taskId: active.taskId,
+            startedAtUtc: _fromUtcMs(active.startedAt),
+            endedAtUtc: _fromUtcMs(nowMs),
+          ),
+          addedDuration: Duration(milliseconds: nowMs - active.startedAt),
+          newTaskTotal: Duration.zero,
+        );
       }
 
       await (_db.update(_db.tasks)..where((t) => t.id.equals(taskId))).write(
         TasksCompanion(completedAt: Value(nowMs)),
       );
+
+      if (stopped != null) {
+        final allSessions = await (_db.select(
+          _db.sessions,
+        )..where((s) => s.taskId.equals(taskId))).get();
+        var totalMs = 0;
+        for (final session in allSessions) {
+          final endedAt = session.endedAt;
+          if (endedAt != null) {
+            final diff = endedAt - session.startedAt;
+            if (diff > 0) {
+              totalMs += diff;
+            }
+          }
+        }
+        stopped = StopSessionResult(
+          stoppedSession: stopped.stoppedSession,
+          addedDuration: stopped.addedDuration,
+          newTaskTotal: Duration(milliseconds: totalMs),
+        );
+      }
+
+      return CompleteTaskResult(taskId: taskId, stopped: stopped);
     });
   }
 
@@ -407,6 +640,16 @@ class DriftTimeTrackingService implements TimeTrackingService {
   @override
   Future<void> deleteTask(String taskId) {
     return _runInWriteTransaction(() async {
+      await _requireTaskRow(
+        taskId,
+        notFoundMessage: 'Silinecek görev bulunamadı.',
+      );
+      // Delete sessions explicitly first: do not rely on FK cascade alone,
+      // which may be inactive on some backends (e.g. Web) and would leave a
+      // ghost active session blocking every future start.
+      await (_db.delete(
+        _db.sessions,
+      )..where((s) => s.taskId.equals(taskId))).go();
       final deleted = await (_db.delete(
         _db.tasks,
       )..where((t) => t.id.equals(taskId))).go();
@@ -420,11 +663,14 @@ class DriftTimeTrackingService implements TimeTrackingService {
   }
 
   @override
-  Future<void> dispose() async {
-    if (_isDisposed) {
-      return;
-    }
-    _isDisposed = true;
+  Future<void> dispose() {
+    return _disposeFuture ??= _disposeInternal();
+  }
+
+  Future<void> _disposeInternal() async {
+    // Stop accepting new writes, but drain everything already queued:
+    // an operation the user already triggered must not be silently dropped.
+    _acceptingWrites = false;
     try {
       await _writeTail;
     } finally {
@@ -433,7 +679,7 @@ class DriftTimeTrackingService implements TimeTrackingService {
   }
 
   Future<T> _enqueueWrite<T>(Future<T> Function() action) {
-    if (_isDisposed) {
+    if (!_acceptingWrites) {
       return Future<T>.error(
         const TimeTrackingException(
           TimeTrackingErrorCode.storageFailure,
@@ -444,15 +690,6 @@ class DriftTimeTrackingService implements TimeTrackingService {
 
     final completer = Completer<T>();
     _writeTail = _writeTail.then((_) async {
-      if (_isDisposed) {
-        completer.completeError(
-          const TimeTrackingException(
-            TimeTrackingErrorCode.storageFailure,
-            'Veritabanı bağlantısı kapatıldı.',
-          ),
-        );
-        return;
-      }
       try {
         final result = await action();
         completer.complete(result);
@@ -469,7 +706,10 @@ class DriftTimeTrackingService implements TimeTrackingService {
         return await _db.transaction(action);
       } on TimeTrackingException {
         rethrow;
-      } catch (_) {
+      } catch (error, stackTrace) {
+        // Keep the root cause diagnosable, while the user-facing message
+        // stays generic and the transaction has already rolled back.
+        debugPrint('JKGoingX storage error: $error\n$stackTrace');
         throw const TimeTrackingException(
           TimeTrackingErrorCode.storageFailure,
           'Kayıt sırasında bir depolama hatası oluştu. Değişiklikler geri alındı.',
@@ -530,16 +770,84 @@ class DriftTimeTrackingService implements TimeTrackingService {
     return activeSessions.single;
   }
 
-  void _ensureNoClockSkew({
-    required int startedAtMs,
-    required int endedAtMs,
-  }) {
+  void _ensureNoClockSkew({required int startedAtMs, required int endedAtMs}) {
     if (endedAtMs < startedAtMs) {
       throw const TimeTrackingException(
         TimeTrackingErrorCode.clockSkewDetected,
         'Cihaz saati oturum başlangıcından daha geri görünüyor. Lütfen cihaz saatini kontrol edin veya oturumu düzenleyin.',
       );
     }
+  }
+
+  void _ensureNotSuspiciouslyLong({
+    required int startedAtMs,
+    required int endedAtMs,
+    required bool confirmed,
+  }) {
+    if (confirmed) return;
+    final durationMs = endedAtMs - startedAtMs;
+    if (durationMs > _longSessionThreshold.inMilliseconds) {
+      throw const TimeTrackingException(
+        TimeTrackingErrorCode.longSessionRequiresConfirmation,
+        'Bu oturum 24 saatten uzun görünüyor. Cihaz saati ileri alınmış olabilir; yine de bu süreyi kaydetmek istiyor musunuz?',
+      );
+    }
+  }
+
+  /// A new session starting at [startMs] runs until stopped, so it would
+  /// overlap any finished session that ends after [startMs] (this happens
+  /// when the wall clock moved backwards into a previous interval).
+  Future<void> _ensureStartDoesNotOverlapFinished(
+    int startMs, {
+    String? excludeSessionId,
+  }) async {
+    final query = _db.select(_db.sessions)
+      ..where(
+        (s) =>
+            s.endedAt.isNotNull() &
+            s.endedAt.isBiggerThanValue(startMs) &
+            (excludeSessionId == null
+                ? const Constant(true)
+                : s.id.equals(excludeSessionId).not()),
+      )
+      ..limit(1);
+    final overlapping = await query.get();
+    if (overlapping.isNotEmpty) {
+      throw const TimeTrackingException(
+        TimeTrackingErrorCode.sessionOverlap,
+        'Yeni oturum mevcut kayıtlarla çakışacağı için başlatılamadı. Cihaz saatini kontrol edin.',
+      );
+    }
+  }
+
+  Future<TopicRow> _requireTopicRow(String topicId) async {
+    final topic = await (_db.select(
+      _db.topics,
+    )..where((t) => t.id.equals(topicId))).getSingleOrNull();
+    if (topic == null) {
+      throw const TimeTrackingException(
+        TimeTrackingErrorCode.notFound,
+        'Konu bulunamadı.',
+      );
+    }
+    return topic;
+  }
+
+  String _normalizeTopicName(String name) {
+    // Fold Turkish dotted/dotless I variants so 'ÇİZİM', 'ÇIZIM' and
+    // 'çizim' all match (Dart lowercases 'İ' to 'i' + combining dot).
+    return name.trim().toLowerCase().replaceAll('i̇', 'i').replaceAll('ı', 'i');
+  }
+
+  Future<TopicRow?> _findTopicByNormalizedName(String name) async {
+    final normalized = _normalizeTopicName(name);
+    final topics = await _db.select(_db.topics).get();
+    for (final topic in topics) {
+      if (_normalizeTopicName(topic.name) == normalized) {
+        return topic;
+      }
+    }
+    return null;
   }
 
   Future<String?> _resolveTopicIdInTransaction({
@@ -552,14 +860,20 @@ class DriftTimeTrackingService implements TimeTrackingService {
         newTopicName,
         'Konu adı boş bırakılamaz.',
       );
+      final existing = await _findTopicByNormalizedName(trimmedTopicName);
+      if (existing != null) {
+        return existing.id;
+      }
       final newTopicId = _uuid.v4();
-      await _db.into(_db.topics).insert(
-        TopicsCompanion.insert(
-          id: newTopicId,
-          name: trimmedTopicName,
-          createdAt: nowMs,
-        ),
-      );
+      await _db
+          .into(_db.topics)
+          .insert(
+            TopicsCompanion.insert(
+              id: newTopicId,
+              name: trimmedTopicName,
+              createdAt: nowMs,
+            ),
+          );
       return newTopicId;
     }
 
@@ -577,53 +891,6 @@ class DriftTimeTrackingService implements TimeTrackingService {
     }
 
     return null;
-  }
-
-  JoinedSelectStatement _buildTaskSummaryQuery({String? taskId}) {
-    final query = _db.select(_db.tasks).join([
-      leftOuterJoin(
-        _db.topics,
-        _db.topics.id.equalsExp(_db.tasks.topicId),
-      ),
-      leftOuterJoin(
-        _db.sessions,
-        _db.sessions.taskId.equalsExp(_db.tasks.id),
-      ),
-    ]);
-    if (taskId != null) {
-      query.where(_db.tasks.id.equals(taskId));
-    }
-    query.orderBy([
-      OrderingTerm.asc(_db.tasks.createdAt),
-      OrderingTerm.asc(_db.tasks.id),
-      OrderingTerm.desc(_db.sessions.startedAt),
-      OrderingTerm.desc(_db.sessions.id),
-    ]);
-    return query;
-  }
-
-  List<TaskSummary> _groupTaskRows(List<TypedResult> rows) {
-    final accumulators = <String, _TaskAccumulator>{};
-    for (final row in rows) {
-      final taskRow = row.readTable(_db.tasks);
-      final topicRow = row.readTableOrNull(_db.topics);
-      final sessionRow = row.readTableOrNull(_db.sessions);
-
-      final acc = accumulators.putIfAbsent(
-        taskRow.id,
-        () => _TaskAccumulator(
-          task: _mapTask(taskRow),
-          topic: topicRow == null ? null : _mapTopic(topicRow),
-        ),
-      );
-      if (sessionRow != null) {
-        acc.addSession(_mapSession(sessionRow));
-      }
-    }
-
-    final summaries = [for (final acc in accumulators.values) acc.build()];
-    summaries.sort(_compareTaskSummaries);
-    return summaries;
   }
 
   int _compareTaskSummaries(TaskSummary a, TaskSummary b) {
@@ -648,59 +915,12 @@ class DriftTimeTrackingService implements TimeTrackingService {
     );
   }
 
-  TaskItem _mapTask(TaskRow row) {
-    return TaskItem(
-      id: row.id,
-      name: row.name,
-      topicId: row.topicId,
-      createdAtUtc: _fromUtcMs(row.createdAt),
-      completedAtUtc: row.completedAt == null
-          ? null
-          : _fromUtcMs(row.completedAt!),
-    );
-  }
-
   WorkSession _mapSession(SessionRow row) {
     return WorkSession(
       id: row.id,
       taskId: row.taskId,
       startedAtUtc: _fromUtcMs(row.startedAt),
       endedAtUtc: row.endedAt == null ? null : _fromUtcMs(row.endedAt!),
-    );
-  }
-}
-
-final class _TaskAccumulator {
-  _TaskAccumulator({required this.task, required this.topic});
-
-  final TaskItem task;
-  final Topic? topic;
-  final Set<String> _seenSessionIds = <String>{};
-  int _completedMs = 0;
-  WorkSession? _activeSession;
-
-  void addSession(WorkSession session) {
-    if (!_seenSessionIds.add(session.id)) {
-      return;
-    }
-    if (session.endedAtUtc == null) {
-      _activeSession = session;
-      return;
-    }
-    final diffMs =
-        session.endedAtUtc!.millisecondsSinceEpoch -
-        session.startedAtUtc.millisecondsSinceEpoch;
-    if (diffMs > 0) {
-      _completedMs += diffMs;
-    }
-  }
-
-  TaskSummary build() {
-    return TaskSummary(
-      task: task,
-      topic: topic,
-      completedDuration: Duration(milliseconds: _completedMs),
-      activeSession: _activeSession,
     );
   }
 }

@@ -11,6 +11,9 @@ class Topics extends Table {
 
   @override
   Set<Column> get primaryKey => {id};
+
+  @override
+  List<String> get customConstraints => ['CHECK (length(trim(name)) >= 1)'];
 }
 
 /// Trackable tasks table (`tasks`).
@@ -21,9 +24,8 @@ class Tasks extends Table {
 
   TextColumn get name => text()();
 
-  TextColumn get topicId => text()
-      .nullable()
-      .references(Topics, #id, onDelete: KeyAction.setNull)();
+  TextColumn get topicId =>
+      text().nullable().references(Topics, #id, onDelete: KeyAction.setNull)();
 
   IntColumn get createdAt => integer()();
 
@@ -31,6 +33,12 @@ class Tasks extends Table {
 
   @override
   Set<Column> get primaryKey => {id};
+
+  @override
+  List<String> get customConstraints => [
+    'CHECK (length(trim(name)) >= 1)',
+    'CHECK (completed_at IS NULL OR completed_at >= created_at)',
+  ];
 }
 
 /// Work sessions table (`sessions`).
@@ -38,6 +46,12 @@ class Tasks extends Table {
 @TableIndex(name: 'idx_sessions_task_id', columns: {#taskId})
 @TableIndex(name: 'idx_sessions_ended_at', columns: {#endedAt})
 @TableIndex(name: 'idx_sessions_started_at', columns: {#startedAt})
+@TableIndex(name: 'idx_sessions_task_started', columns: {#taskId, #startedAt})
+@TableIndex(name: 'idx_sessions_ended_started', columns: {#endedAt, #startedAt})
+@TableIndex.sql(
+  'CREATE UNIQUE INDEX idx_sessions_single_active '
+  'ON sessions ((1)) WHERE ended_at IS NULL',
+)
 class Sessions extends Table {
   TextColumn get id => text()();
 
@@ -50,4 +64,10 @@ class Sessions extends Table {
 
   @override
   Set<Column> get primaryKey => {id};
+
+  @override
+  List<String> get customConstraints => [
+    'CHECK (started_at >= 0)',
+    'CHECK (ended_at IS NULL OR ended_at >= started_at)',
+  ];
 }

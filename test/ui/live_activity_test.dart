@@ -58,4 +58,35 @@ void main() {
       null,
     ]);
   });
+
+  testWidgets('dispose cancels the subscription and ignores later events', (
+    tester,
+  ) async {
+    const channel = MethodChannel('jkgoingx/timer');
+    final messages = <Object?>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      messages.add(call.arguments);
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    final source = StreamController<List<TaskSummary>>();
+    final sync = LiveActivitySync()..start(source.stream);
+    source.add([]);
+    await tester.pump();
+    expect(messages, [null]);
+
+    // In the fake-async test zone, stream cancellation futures only make
+    // progress on pump(); assert the observable behaviour instead of
+    // awaiting the dispose future directly.
+    unawaited(sync.dispose());
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 10));
+    unawaited(sync.dispose()); // idempotent
+    source.add([]);
+    await tester.pump();
+    expect(messages, [null]);
+    unawaited(source.close());
+  });
 }

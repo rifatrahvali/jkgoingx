@@ -16,13 +16,13 @@ Bir beceriye veya kişisel projeye birkaç hafta boyunca kısa oturumlarla döne
 
 ## İlk kullanımda alınacak değer
 
-Kullanıcı ilk görevini yalnızca adını yazarak oluşturabilir. Konu seçmek isteğe bağlıdır. İlk oturumu durdurduğu anda hem az önceki katkısını hem de güncel toplamı görür. Ertesi gün uygulamayı açtığında bu toplam görev adının yanında onu karşılar.
+Kullanıcı ilk görevini yalnızca adını yazarak oluşturabilir. Konu seçmek isteğe bağlıdır. İlk oturumu durdurduğu anda — durdurma, göreve geçiş veya görevi tamamlama ile de olsa — hem az önceki katkısını hem de güncel toplamı görür. Ertesi gün uygulamayı açtığında bu toplam görev adının yanında onu karşılar.
 
 ## MVP özellikleri
 
 | Özellik | Kullanıcının göreceği davranış |
 | --- | --- |
-| Görev ve konu | Görev oluşturur, adını değiştirir ve isterse bir konu altında toplar. Konu başlığında o konudaki görevlerin toplam süresini görür. |
+| Görev ve konu | Görev oluşturur, adını değiştirir ve isterse bir konu altında toplar. Konuyu yeniden adlandırabilir veya silebilir; aynı adlı konu (boşluklar ve büyük/küçük harf yok sayılarak) yeniden oluşturulmaz, mevcut konu kullanılır. Konu başlığında o konudaki görevlerin toplam süresini görür. |
 | Tek dokunuşla / tıkla takip | Görev satırından sayacı başlatır veya durdurur. Aynı anda tek görevde çalışabilir. Ekran kilitlense, sekme kapansa veya uygulama yeniden açılsa da geçen zaman hesaba katılır. |
 | Toplam süre | Görev listesinde toplam süreyi, görev detayında bu toplamı oluşturan oturumları görür. Devam eden oturum da canlı toplama dahildir. |
 | Oturum düzeltme | Sayacı açık unuttuğunda devam eden veya bitmiş oturumun başlangıç ve bitişini düzeltebilir, yanlış kaydı onay vererek silebilir. Toplamlar yeniden hesaplanır. |
@@ -34,7 +34,8 @@ Kullanıcı ilk görevini yalnızca adını yazarak oluşturabilir. Konu seçmek
 
 JKGoingX’in temel sorusu “Bu işe bugüne kadar toplam ne kadar zaman ayırdım?” Kullanıcı oturumun ne zaman başlayıp biteceğine kendisi karar verir. Pomodoro ürün planında yer almıyor.
 
-- **Planlanan geliştirmeler** çoklu dil desteği, kullanıcının kendi verilerini dışa aktarabilmesi, widget ve Live Activity desteğidir. Bunlar için henüz bir teslim sırası belirlenmedi.
+- **Planlanan geliştirmeler** çoklu dil desteği, kullanıcının kendi verilerini dışa aktarabilmesi ve widget desteğidir. Bunlar için henüz bir teslim sırası belirlenmedi.
+- **iOS Live Activity** ilk sürümde yalnızca iOS'ta sunulur: çalışan sayaç kilit ekranında ve Dinamik Ada'da gösterilir. Diğer platformlarda kilit ekranı eşdeğeri yoktur; bu fark bilinçli bir platform paritesi sınırıdır.
 - **Şimdilik bekleyenler** istatistik ve grafik ekranları, kullanıcı hesabı ve bulut senkronizasyonudur. Uygulama hesap gerektirmeden çalışır ve kayıtları cihazda tutar.
 - **MVP dışında kalan diğer özellikler** planlama takvimi, alt görevler, seriler, rozetler, bildirimler, ekip kullanımı ve sistem tepsisi entegrasyonudur.
 

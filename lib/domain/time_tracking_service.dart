@@ -12,7 +12,15 @@ abstract interface class TimeTrackingService {
   /// Emits sessions for [taskId], ordered newest first.
   Stream<List<WorkSession>> watchTaskSessions(String taskId);
 
+  /// Returns the existing topic when a topic with the same normalized name
+  /// (trimmed, case-insensitive) already exists.
   Future<Topic> createTopic(String name);
+
+  Future<void> renameTopic(String topicId, String newName);
+
+  /// Deletes [topicId]; its tasks become topic-less. Fails with
+  /// [TimeTrackingErrorCode.notFound] when the topic does not exist.
+  Future<void> deleteTopic(String topicId);
 
   Future<TaskItem> createTask({
     required String name,
@@ -30,15 +38,28 @@ abstract interface class TimeTrackingService {
 
   /// Starts a new active session for [taskId].
   /// Throws [TimeTrackingException] with [TimeTrackingErrorCode.activeSessionExists]
-  /// if another task is already running.
+  /// if another task is already running, and with
+  /// [TimeTrackingErrorCode.sessionOverlap] when the new start would overlap
+  /// an already stored session (e.g. after the wall clock moved backwards).
   Future<WorkSession> startTask(String taskId);
 
   /// Stops the currently running session.
-  Future<StopSessionResult> stopActiveSession();
+  ///
+  /// When the running session is longer than 24 hours (a suspected forward
+  /// clock jump) this throws
+  /// [TimeTrackingErrorCode.longSessionRequiresConfirmation] unless
+  /// [confirmLongSession] is true.
+  Future<StopSessionResult> stopActiveSession({
+    bool confirmLongSession = false,
+  });
 
   /// Atomically stops the currently running session and starts [newTaskId]
-  /// using the exact same UTC timestamp.
-  Future<WorkSession> switchActiveTask(String newTaskId);
+  /// using the exact same UTC timestamp. See [stopActiveSession] for the
+  /// long-session confirmation rule.
+  Future<SwitchActiveTaskResult> switchActiveTask(
+    String newTaskId, {
+    bool confirmLongSession = false,
+  });
 
   /// Updates [sessionId] start/end UTC timestamps after validating range and overlaps.
   /// If the session was running, setting [endedAtUtc] stops it.
@@ -51,7 +72,10 @@ abstract interface class TimeTrackingService {
   Future<void> deleteSession(String sessionId);
 
   /// Marks [taskId] as completed. If [taskId] has an active session, stops it atomically.
-  Future<void> completeTask(String taskId);
+  Future<CompleteTaskResult> completeTask(
+    String taskId, {
+    bool confirmLongSession = false,
+  });
 
   Future<void> reopenTask(String taskId);
 

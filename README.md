@@ -110,6 +110,30 @@ JKGoingX works on 6 platforms with Flutter:
 
 ---
 
+## 🧪 Build & Test
+
+```bash
+# Analyze and run unit/widget tests
+flutter analyze
+flutter test
+
+# End-to-end smoke test (integration_test)
+flutter test integration_test
+
+# Debug builds per platform (each on a matching host)
+flutter build macos --debug
+flutter build web --debug
+flutter build ios --simulator --debug
+flutter build apk --debug        # needs Android SDK
+flutter build linux --debug      # Linux host only
+flutter build windows --debug    # Windows host only
+
+# Regenerate Drift code after editing lib/data/tables.dart
+dart run build_runner build
+```
+
+---
+
 <div align="center">
   <p>Made with ❤️ using Flutter</p>
 </div>

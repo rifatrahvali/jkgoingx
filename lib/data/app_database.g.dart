@@ -963,6 +963,18 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     'idx_sessions_started_at',
     'CREATE INDEX idx_sessions_started_at ON sessions (started_at)',
   );
+  late final Index idxSessionsTaskStarted = Index(
+    'idx_sessions_task_started',
+    'CREATE INDEX idx_sessions_task_started ON sessions (task_id, started_at)',
+  );
+  late final Index idxSessionsEndedStarted = Index(
+    'idx_sessions_ended_started',
+    'CREATE INDEX idx_sessions_ended_started ON sessions (ended_at, started_at)',
+  );
+  late final Index idxSessionsSingleActive = Index(
+    'idx_sessions_single_active',
+    'CREATE UNIQUE INDEX idx_sessions_single_active ON sessions ((1)) WHERE ended_at IS NULL',
+  );
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -975,6 +987,9 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     idxSessionsTaskId,
     idxSessionsEndedAt,
     idxSessionsStartedAt,
+    idxSessionsTaskStarted,
+    idxSessionsEndedStarted,
+    idxSessionsSingleActive,
   ];
   @override
   StreamQueryUpdateRules get streamUpdateRules => const StreamQueryUpdateRules([

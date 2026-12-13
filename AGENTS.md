@@ -1,6 +1,6 @@
 # JKGoingX
 
-JKGoingX, kullanıcının bir göreve ayırdığı toplam süreyi görmesini sağlayan, **6 platforma** (Web, Linux, macOS, Windows, iOS, Android) özel tek kod tabanlı (Flutter) MVP'dir. Oturum verileri yalnızca cihazda saklanır. İlk geliştirme dilimi görev ekleme, başlatma, durdurma ve kalıcı toplamı görme akışıdır.
+JKGoingX, kullanıcının bir göreve ayırdığı toplam süreyi görmesini sağlayan, **6 platforma** (Web, Linux, macOS, Windows, iOS, Android) özel tek kod tabanlı (Flutter) MVP'dir. Oturum verileri yalnızca cihazda saklanır. Uygulama görev ve konu yönetimi, tek etkin sayaç (başlat/durdur/geçiş), oturum geçmişi ve düzeltme/silme, görevi tamamlama/yeniden açma ve kalıcı toplamları kapsar.
 
 - Ürün kapsamı için [ürün özetini](docs/product-brief.md) oku.
 - Çok platformlu Flutter ekranları ve duyarlı yerleşim için [ekran akışlarına](docs/ekran-akislari.md), veri modeli (Drift/SQLite), sayaç davranışı ve platform depolama sınırları için [sistem tasarımına](docs/sistem-tasarimi.md) başvur.

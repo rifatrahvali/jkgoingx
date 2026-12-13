@@ -38,6 +38,13 @@ class _FakeTimeTrackingService implements TimeTrackingService {
   int _idSeq = 1;
   bool throwOnNextUpdate = false;
 
+  /// When set, the next watch* stream fails with this error exactly once,
+  /// simulating a storage/stream failure that a retry can recover from.
+  Object? nextWatchAllTasksError;
+  Object? nextWatchTaskError;
+  Object? nextWatchTopicsError;
+  Object? nextWatchSessionsError;
+
   String _nextId(String prefix) => '${prefix}_${_idSeq++}';
 
   void seedTopic(Topic topic) {
@@ -98,6 +105,11 @@ class _FakeTimeTrackingService implements TimeTrackingService {
 
   @override
   Stream<List<Topic>> watchTopics() async* {
+    if (nextWatchTopicsError != null) {
+      final error = nextWatchTopicsError!;
+      nextWatchTopicsError = null;
+      throw error;
+    }
     yield List.unmodifiable(_topics);
     await for (final _ in _changeController.stream) {
       yield List.unmodifiable(_topics);
@@ -106,6 +118,11 @@ class _FakeTimeTrackingService implements TimeTrackingService {
 
   @override
   Stream<List<TaskSummary>> watchAllTasks() async* {
+    if (nextWatchAllTasksError != null) {
+      final error = nextWatchAllTasksError!;
+      nextWatchAllTasksError = null;
+      throw error;
+    }
     yield _buildAllSummaries();
     await for (final _ in _changeController.stream) {
       yield _buildAllSummaries();
@@ -114,6 +131,11 @@ class _FakeTimeTrackingService implements TimeTrackingService {
 
   @override
   Stream<TaskSummary?> watchTask(String taskId) async* {
+    if (nextWatchTaskError != null) {
+      final error = nextWatchTaskError!;
+      nextWatchTaskError = null;
+      throw error;
+    }
     yield _buildTaskSummary(taskId);
     await for (final _ in _changeController.stream) {
       yield _buildTaskSummary(taskId);
@@ -122,10 +144,26 @@ class _FakeTimeTrackingService implements TimeTrackingService {
 
   @override
   Stream<List<WorkSession>> watchTaskSessions(String taskId) async* {
+    if (nextWatchSessionsError != null) {
+      final error = nextWatchSessionsError!;
+      nextWatchSessionsError = null;
+      throw error;
+    }
     yield _sessionsForTask(taskId);
     await for (final _ in _changeController.stream) {
       yield _sessionsForTask(taskId);
     }
+  }
+
+  String _normalizeTopicName(String name) =>
+      name.trim().toLowerCase().replaceAll('i̇', 'i').replaceAll('ı', 'i');
+
+  Topic? _findTopicByNormalizedName(String name) {
+    final normalized = _normalizeTopicName(name);
+    for (final topic in _topics) {
+      if (_normalizeTopicName(topic.name) == normalized) return topic;
+    }
+    return null;
   }
 
   @override
@@ -137,6 +175,8 @@ class _FakeTimeTrackingService implements TimeTrackingService {
         'Konu adı boş olamaz.',
       );
     }
+    final existing = _findTopicByNormalizedName(trimmed);
+    if (existing != null) return existing;
     final topic = Topic(
       id: _nextId('topic'),
       name: trimmed,
@@ -145,6 +185,67 @@ class _FakeTimeTrackingService implements TimeTrackingService {
     _topics.add(topic);
     _notify();
     return topic;
+  }
+
+  @override
+  Future<void> renameTopic(String topicId, String newName) async {
+    final trimmed = newName.trim();
+    if (trimmed.isEmpty) {
+      throw const TimeTrackingException(
+        TimeTrackingErrorCode.emptyName,
+        'Konu adı boş olamaz.',
+      );
+    }
+    final index = _topics.indexWhere((t) => t.id == topicId);
+    if (index == -1) {
+      throw const TimeTrackingException(
+        TimeTrackingErrorCode.notFound,
+        'Konu bulunamadı.',
+      );
+    }
+    if (_normalizeTopicName(_topics[index].name) ==
+        _normalizeTopicName(trimmed)) {
+      return;
+    }
+    final clash = _findTopicByNormalizedName(trimmed);
+    if (clash != null && clash.id != topicId) {
+      throw const TimeTrackingException(
+        TimeTrackingErrorCode.duplicateTopicName,
+        'Bu ada sahip başka bir konu zaten var.',
+      );
+    }
+    final old = _topics[index];
+    _topics[index] = Topic(
+      id: old.id,
+      name: trimmed,
+      createdAtUtc: old.createdAtUtc,
+    );
+    _notify();
+  }
+
+  @override
+  Future<void> deleteTopic(String topicId) async {
+    final index = _topics.indexWhere((t) => t.id == topicId);
+    if (index == -1) {
+      throw const TimeTrackingException(
+        TimeTrackingErrorCode.notFound,
+        'Konu bulunamadı.',
+      );
+    }
+    _topics.removeAt(index);
+    for (var i = 0; i < _tasks.length; i++) {
+      final old = _tasks[i];
+      if (old.topicId == topicId) {
+        _tasks[i] = TaskItem(
+          id: old.id,
+          name: old.name,
+          topicId: null,
+          createdAtUtc: old.createdAtUtc,
+          completedAtUtc: old.completedAtUtc,
+        );
+      }
+    }
+    _notify();
   }
 
   @override
@@ -269,7 +370,9 @@ class _FakeTimeTrackingService implements TimeTrackingService {
   }
 
   @override
-  Future<StopSessionResult> stopActiveSession() async {
+  Future<StopSessionResult> stopActiveSession({
+    bool confirmLongSession = false,
+  }) async {
     final index = _sessions.indexWhere((s) => s.isRunning);
     if (index == -1) {
       throw const TimeTrackingException(
@@ -283,6 +386,13 @@ class _FakeTimeTrackingService implements TimeTrackingService {
       throw const TimeTrackingException(
         TimeTrackingErrorCode.clockSkewDetected,
         'Bitiş zamanı başlangıçtan önce. Lütfen saatleri kontrol et.',
+      );
+    }
+    if (!confirmLongSession &&
+        now.difference(running.startedAtUtc) > const Duration(hours: 24)) {
+      throw const TimeTrackingException(
+        TimeTrackingErrorCode.longSessionRequiresConfirmation,
+        'Bu oturum 24 saatten uzun görünüyor.',
       );
     }
     final stopped = WorkSession(
@@ -303,7 +413,10 @@ class _FakeTimeTrackingService implements TimeTrackingService {
   }
 
   @override
-  Future<WorkSession> switchActiveTask(String newTaskId) async {
+  Future<SwitchActiveTaskResult> switchActiveTask(
+    String newTaskId, {
+    bool confirmLongSession = false,
+  }) async {
     final runningIndex = _sessions.indexWhere((s) => s.isRunning);
     if (runningIndex == -1) {
       throw const TimeTrackingException(
@@ -313,12 +426,20 @@ class _FakeTimeTrackingService implements TimeTrackingService {
     }
     final now = clock.nowUtc();
     final running = _sessions[runningIndex];
-    _sessions[runningIndex] = WorkSession(
+    if (!confirmLongSession &&
+        now.difference(running.startedAtUtc) > const Duration(hours: 24)) {
+      throw const TimeTrackingException(
+        TimeTrackingErrorCode.longSessionRequiresConfirmation,
+        'Bu oturum 24 saatten uzun görünüyor.',
+      );
+    }
+    final stopped = WorkSession(
       id: running.id,
       taskId: running.taskId,
       startedAtUtc: running.startedAtUtc,
       endedAtUtc: now,
     );
+    _sessions[runningIndex] = stopped;
     final nextSession = WorkSession(
       id: _nextId('session'),
       taskId: newTaskId,
@@ -326,8 +447,16 @@ class _FakeTimeTrackingService implements TimeTrackingService {
       endedAtUtc: null,
     );
     _sessions.add(nextSession);
+    final stoppedResult = StopSessionResult(
+      stoppedSession: stopped,
+      addedDuration: stopped.durationAt(now),
+      newTaskTotal: _buildTaskSummary(running.taskId)!.totalDurationAt(now),
+    );
     _notify();
-    return nextSession;
+    return SwitchActiveTaskResult(
+      newSession: nextSession,
+      stopped: stoppedResult,
+    );
   }
 
   @override
@@ -379,7 +508,10 @@ class _FakeTimeTrackingService implements TimeTrackingService {
   }
 
   @override
-  Future<void> completeTask(String taskId) async {
+  Future<CompleteTaskResult> completeTask(
+    String taskId, {
+    bool confirmLongSession = false,
+  }) async {
     final index = _tasks.indexWhere((t) => t.id == taskId);
     if (index == -1) {
       throw const TimeTrackingException(
@@ -391,13 +523,27 @@ class _FakeTimeTrackingService implements TimeTrackingService {
     final activeIdx = _sessions.indexWhere(
       (s) => s.taskId == taskId && s.isRunning,
     );
+    StopSessionResult? stopped;
     if (activeIdx != -1) {
       final running = _sessions[activeIdx];
-      _sessions[activeIdx] = WorkSession(
+      if (!confirmLongSession &&
+          now.difference(running.startedAtUtc) > const Duration(hours: 24)) {
+        throw const TimeTrackingException(
+          TimeTrackingErrorCode.longSessionRequiresConfirmation,
+          'Bu oturum 24 saatten uzun görünüyor.',
+        );
+      }
+      final stoppedSession = WorkSession(
         id: running.id,
         taskId: running.taskId,
         startedAtUtc: running.startedAtUtc,
         endedAtUtc: now,
+      );
+      _sessions[activeIdx] = stoppedSession;
+      stopped = StopSessionResult(
+        stoppedSession: stoppedSession,
+        addedDuration: stoppedSession.durationAt(now),
+        newTaskTotal: _buildTaskSummary(taskId)!.totalDurationAt(now),
       );
     }
     final old = _tasks[index];
@@ -409,6 +555,7 @@ class _FakeTimeTrackingService implements TimeTrackingService {
       completedAtUtc: now,
     );
     _notify();
+    return CompleteTaskResult(taskId: taskId, stopped: stopped);
   }
 
   @override
@@ -950,4 +1097,337 @@ void main() {
       );
     }),
   );
+
+  testWidgets('Home stream error shows retry and recovers', (tester) async {
+    await setViewportSize(tester, const Size(400, 800));
+    final clock = _FakeClock(DateTime.utc(2026, 12, 12, 10, 0));
+    final service = _FakeTimeTrackingService(clock);
+    addTearDown(service.dispose);
+    service.seedTask(
+      TaskItem(
+        id: 't_err',
+        name: 'Hata görevi',
+        topicId: null,
+        createdAtUtc: clock.nowUtc(),
+        completedAtUtc: null,
+      ),
+    );
+    service.nextWatchAllTasksError = StateError('storage boom');
+
+    await tester.pumpWidget(JkGoingXApp(service: service, clock: clock));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('yüklenirken bir hata oluştu'), findsOneWidget);
+    expect(find.text('Tekrar dene'), findsOneWidget);
+    expect(find.text('Hata görevi'), findsNothing);
+
+    await tester.tap(find.text('Tekrar dene'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Hata görevi'), findsOneWidget);
+    expect(find.textContaining('yüklenirken bir hata'), findsNothing);
+  });
+
+  testWidgets('Detail task stream error is not shown as deleted task', (
+    tester,
+  ) async {
+    await setViewportSize(tester, const Size(400, 800));
+    final clock = _FakeClock(DateTime.utc(2026, 12, 12, 10, 0));
+    final service = _FakeTimeTrackingService(clock);
+    addTearDown(service.dispose);
+    service.seedTask(
+      TaskItem(
+        id: 't_derr',
+        name: 'Detay hata görevi',
+        topicId: null,
+        createdAtUtc: clock.nowUtc(),
+        completedAtUtc: null,
+      ),
+    );
+    service.nextWatchTaskError = StateError('storage boom');
+
+    await tester.pumpWidget(JkGoingXApp(service: service, clock: clock));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Detay hata görevi'));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('yüklenirken bir hata oluştu'), findsOneWidget);
+    expect(find.text('Görev bulunamadı veya silindi.'), findsNothing);
+
+    await tester.tap(find.text('Tekrar dene'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Toplam süre'), findsOneWidget);
+    expect(find.text('Detay hata görevi'), findsOneWidget);
+  });
+
+  testWidgets(
+    'Detail sessions stream error keeps retry instead of empty history',
+    (tester) async {
+      await setViewportSize(tester, const Size(400, 800));
+      final clock = _FakeClock(DateTime.utc(2026, 12, 12, 10, 0));
+      final service = _FakeTimeTrackingService(clock);
+      addTearDown(service.dispose);
+      service.seedTask(
+        TaskItem(
+          id: 't_serr',
+          name: 'Geçmiş hata görevi',
+          topicId: null,
+          createdAtUtc: clock.nowUtc(),
+          completedAtUtc: null,
+        ),
+      );
+      service.nextWatchSessionsError = StateError('storage boom');
+
+      await tester.pumpWidget(JkGoingXApp(service: service, clock: clock));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Geçmiş hata görevi'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.textContaining('Oturum geçmişi güncellenemedi'),
+        findsOneWidget,
+      );
+      expect(find.text('Henüz oturum kaydı yok.'), findsNothing);
+
+      await tester.tap(find.text('Tekrar dene'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Henüz oturum kaydı yok.'), findsOneWidget);
+    },
+  );
+
+  TaskItem seedTaskHelper(
+    _FakeTimeTrackingService service,
+    _FakeClock clock,
+    String id,
+    String name, {
+    String? topicId,
+  }) {
+    final task = TaskItem(
+      id: id,
+      name: name,
+      topicId: topicId,
+      createdAtUtc: clock.nowUtc(),
+      completedAtUtc: null,
+    );
+    service.seedTask(task);
+    return task;
+  }
+
+  testWidgets('Switching tasks shows added-and-total feedback', (tester) async {
+    await setViewportSize(tester, const Size(400, 800));
+    final clock = _FakeClock(DateTime.utc(2026, 12, 12, 10, 12));
+    final service = _FakeTimeTrackingService(clock);
+    addTearDown(service.dispose);
+    seedTaskHelper(service, clock, 'a', 'Görev A');
+    seedTaskHelper(service, clock, 'b', 'Görev B');
+    service.seedSession(
+      WorkSession(
+        id: 's_a',
+        taskId: 'a',
+        startedAtUtc: DateTime.utc(2026, 12, 12, 10, 0),
+        endedAtUtc: null,
+      ),
+    );
+
+    await tester.pumpWidget(JkGoingXApp(service: service, clock: clock));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Başlat'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('oturumunu durdurup'), findsOneWidget);
+
+    await tester.tap(find.text('Geç'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('12 dk eklendi · Toplam 12 dk'), findsOneWidget);
+    expect(find.bySemanticsLabel('Görev B, sayacı durdur'), findsOneWidget);
+  });
+
+  testWidgets('Completing a running task shows added-and-total feedback', (
+    tester,
+  ) async {
+    await setViewportSize(tester, const Size(400, 800));
+    final clock = _FakeClock(DateTime.utc(2026, 12, 12, 10, 20));
+    final service = _FakeTimeTrackingService(clock);
+    addTearDown(service.dispose);
+    seedTaskHelper(service, clock, 'a', 'Görev A');
+    service.seedSession(
+      WorkSession(
+        id: 's_a',
+        taskId: 'a',
+        startedAtUtc: DateTime.utc(2026, 12, 12, 10, 0),
+        endedAtUtc: null,
+      ),
+    );
+
+    await tester.pumpWidget(JkGoingXApp(service: service, clock: clock));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Görev A'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Görev menüsü'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Tamamla'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Durdur ve tamamla'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('20 dk eklendi · Toplam 20 dk'), findsOneWidget);
+  });
+
+  testWidgets(
+    'Wide layout: simultaneous list and detail taps show one switch prompt',
+    (tester) async {
+      await setViewportSize(tester, const Size(1100, 900));
+      final clock = _FakeClock(DateTime.utc(2026, 12, 12, 10, 12));
+      final service = _FakeTimeTrackingService(clock);
+      addTearDown(service.dispose);
+      seedTaskHelper(service, clock, 'a', 'Görev A');
+      seedTaskHelper(service, clock, 'b', 'Görev B');
+      service.seedSession(
+        WorkSession(
+          id: 's_a',
+          taskId: 'a',
+          startedAtUtc: DateTime.utc(2026, 12, 12, 10, 0),
+          endedAtUtc: null,
+        ),
+      );
+
+      await tester.pumpWidget(JkGoingXApp(service: service, clock: clock));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Görev B'));
+      await tester.pumpAndSettle();
+
+      final startButtons = find.text('Başlat');
+      expect(startButtons, findsNWidgets(2));
+      await tester.tap(startButtons.first);
+      await tester.tap(startButtons.last);
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('oturumunu durdurup'), findsOneWidget);
+      expect(find.byType(SnackBar), findsNothing);
+
+      await tester.tap(find.text('Geç'));
+      await tester.pumpAndSettle();
+      expect(find.text('12 dk eklendi · Toplam 12 dk'), findsOneWidget);
+    },
+  );
+
+  testWidgets('Breakpoint 719/720 and resize keeps detail in sync', (
+    tester,
+  ) async {
+    final clock = _FakeClock(DateTime.utc(2026, 12, 12, 10, 0));
+    final service = _FakeTimeTrackingService(clock);
+    addTearDown(service.dispose);
+    seedTaskHelper(service, clock, 'a', 'Görev A');
+
+    await setViewportSize(tester, const Size(719, 800));
+    await tester.pumpWidget(JkGoingXApp(service: service, clock: clock));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Görev A'));
+    await tester.pumpAndSettle();
+    expect(find.byType(BackButton), findsOneWidget);
+    expect(find.text('Çalışma geçmişi'), findsOneWidget);
+
+    // Grow past the breakpoint while the narrow page is open: the page
+    // pops and Home shows master-detail with the same selection.
+    await setViewportSize(tester, const Size(800, 800));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pumpAndSettle();
+    expect(find.byType(BackButton), findsNothing);
+    expect(find.text('Görev A'), findsWidgets);
+    expect(find.text('Çalışma geçmişi'), findsOneWidget);
+
+    // Shrink back: single column again, no stranded detail page.
+    await setViewportSize(tester, const Size(719, 800));
+    await tester.pumpAndSettle();
+    expect(find.byType(BackButton), findsNothing);
+    expect(find.text('Görev A'), findsOneWidget);
+
+    // Exactly at the breakpoint the wide layout applies.
+    await setViewportSize(tester, const Size(720, 800));
+    await tester.pumpAndSettle();
+    expect(find.text('Çalışma geçmişi'), findsOneWidget);
+  });
+
+  testWidgets('Running session edit end field stays live until edited', (
+    tester,
+  ) async {
+    await setViewportSize(tester, const Size(400, 800));
+    // Local wall-clock construction: the edit dialog renders local times.
+    final clock = _FakeClock(DateTime(2026, 12, 12, 10, 5));
+    final service = _FakeTimeTrackingService(clock);
+    addTearDown(service.dispose);
+    seedTaskHelper(service, clock, 'a', 'Görev A');
+    service.seedSession(
+      WorkSession(
+        id: 's_live',
+        taskId: 'a',
+        startedAtUtc: DateTime(2026, 12, 12, 10, 0).toUtc(),
+        endedAtUtc: null,
+      ),
+    );
+
+    await tester.pumpWidget(JkGoingXApp(service: service, clock: clock));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Görev A'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('session_s_live')));
+    await tester.pumpAndSettle();
+
+    final endField = find.widgetWithText(TextField, 'Bitiş saati');
+    expect(endField, findsOneWidget);
+    TextEditingController endController() =>
+        tester.widget<TextField>(endField).controller!;
+    expect(endController().text, contains('10:05'));
+
+    clock.advance(const Duration(seconds: 7));
+    await tester.pump(const Duration(seconds: 1));
+    expect(endController().text, contains('10:05:07'));
+
+    await tester.enterText(endField, '10:02:00');
+    clock.advance(const Duration(seconds: 5));
+    await tester.pump(const Duration(seconds: 1));
+    expect(endController().text, '10:02:00');
+
+    await tester.tap(find.text('Vazgeç'));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('Topic header menu renames and deletes the topic', (
+    tester,
+  ) async {
+    await setViewportSize(tester, const Size(1100, 900));
+    final clock = _FakeClock(DateTime.utc(2026, 12, 12, 10, 0));
+    final service = _FakeTimeTrackingService(clock);
+    addTearDown(service.dispose);
+    service.seedTopic(
+      Topic(id: 'topic1', name: 'Çizim', createdAtUtc: clock.nowUtc()),
+    );
+    seedTaskHelper(service, clock, 'a', 'Eskiz', topicId: 'topic1');
+
+    await tester.pumpWidget(JkGoingXApp(service: service, clock: clock));
+    await tester.pumpAndSettle();
+    expect(find.text('Çizim'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Konu seçenekleri'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Yeniden adlandır'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Resim');
+    await tester.tap(find.text('Kaydet'));
+    await tester.pumpAndSettle();
+    expect(find.text('Resim'), findsOneWidget);
+    expect(find.text('Çizim'), findsNothing);
+
+    await tester.tap(find.byTooltip('Konu seçenekleri'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Konuyu sil'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Sil'));
+    await tester.pumpAndSettle();
+    expect(find.text('Resim'), findsNothing);
+    expect(find.text('Eskiz'), findsOneWidget);
+  });
 }

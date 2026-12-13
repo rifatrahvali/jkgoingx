@@ -4,6 +4,7 @@ import 'dart:ui' show SemanticsAction;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:jkgoingx/domain/clock.dart';
+import 'package:jkgoingx/domain/lock_screen.dart';
 import 'package:jkgoingx/domain/models.dart';
 import 'package:jkgoingx/domain/time_tracking_service.dart';
 import 'package:jkgoingx/ui/app.dart';
@@ -588,6 +589,14 @@ class _FakeTimeTrackingService implements TimeTrackingService {
   @override
   Future<void> dispose() async {
     await _changeController.close();
+  }
+
+  @override
+  Future<LockCommandProcessingResult> applyPendingLockScreenCommands(
+    List<PendingLockCommand> commands,
+  ) async {
+    // UI tests never drive the lock-screen queue; report nothing applied.
+    return const LockCommandProcessingResult();
   }
 }
 

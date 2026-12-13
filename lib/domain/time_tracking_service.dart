@@ -1,3 +1,4 @@
+import 'lock_screen.dart';
 import 'models.dart';
 
 /// Application service contract for tasks, topics, and work sessions.
@@ -81,6 +82,21 @@ abstract interface class TimeTrackingService {
 
   /// Permanently deletes [taskId] and all of its sessions in a single transaction.
   Future<void> deleteTask(String taskId);
+
+  /// Applies commands recorded on the iOS lock screen while the app was
+  /// suspended or terminated. Commands run strictly in chronological order
+  /// of their recorded `timestampUtcMs` (never the current clock) through
+  /// the same serial write queue as in-app operations. Invalid commands
+  /// (deleted/completed task, overlapping timestamp, clock skew, >24h
+  /// session without confirmation possible on the lock screen) are skipped
+  /// and reported instead of blocking the queue.
+  ///
+  /// Callers draining the queue must apply pending commands *before*
+  /// syncing a database-derived snapshot back to iOS, so a stale snapshot
+  /// can never overwrite the lock-screen state.
+  Future<LockCommandProcessingResult> applyPendingLockScreenCommands(
+    List<PendingLockCommand> commands,
+  );
 
   Future<void> dispose();
 }

@@ -3,7 +3,7 @@
 	archiveVersion = 1;
 	classes = {
 	};
-	objectVersion = 54;
+	objectVersion = 60;
 	objects = {
 
 /* Begin PBXBuildFile section */
@@ -18,6 +18,10 @@
 		97C146FC1CF9000F007C117D /* Main.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FA1CF9000F007C117D /* Main.storyboard */; };
 		97C146FE1CF9000F007C117D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FD1CF9000F007C117D /* Assets.xcassets */; };
 		97C147011CF9000F007C117D /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FF1CF9000F007C117D /* LaunchScreen.storyboard */; };
+		AB1000000000000000000001 /* SharedTimerStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA1000000000000000000001 /* SharedTimerStore.swift */; };
+		AB2000000000000000000002 /* SharedTimerStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA1000000000000000000001 /* SharedTimerStore.swift */; };
+		AB3000000000000000000003 /* TimerIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2000000000000000000002 /* TimerIntents.swift */; };
+		AB4000000000000000000004 /* LockScreenWidgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA3000000000000000000003 /* LockScreenWidgets.swift */; };
 		AD140B9F9600CEC6D0A2CC49 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A9A827B205CBC6D3C3E18525 /* Foundation.framework */; };
 		E8F3B9B530D12D6205DDECB0 /* TimerWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B031301F8BD44A3277211DF /* TimerWidget.swift */; };
 		F1648842AF4AE8496A6F59C9 /* TimerAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 326C711FE321468430D83A5C /* TimerAttributes.swift */; };
@@ -87,6 +91,11 @@
 		97C147001CF9000F007C117D /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; name = Base; path = Base.lproj/LaunchScreen.storyboard; sourceTree = "<group>"; };
 		97C147021CF9000F007C117D /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		A9A827B205CBC6D3C3E18525 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS26.0.sdk/System/Library/Frameworks/Foundation.framework; sourceTree = DEVELOPER_DIR; };
+		AA1000000000000000000001 /* SharedTimerStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SharedTimerStore.swift; sourceTree = "<group>"; };
+		AA2000000000000000000002 /* TimerIntents.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TimerIntents.swift; sourceTree = "<group>"; };
+		AA3000000000000000000003 /* LockScreenWidgets.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LockScreenWidgets.swift; sourceTree = "<group>"; };
+		AA4000000000000000000004 /* Runner.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Runner.entitlements; sourceTree = "<group>"; };
+		AA5000000000000000000005 /* TimerActivity.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = TimerActivity.entitlements; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -171,6 +180,7 @@
 				74858FAE1ED2DC5600515810 /* AppDelegate.swift */,
 				7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */,
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
+				AA4000000000000000000004 /* Runner.entitlements */,
 			);
 			path = Runner;
 			sourceTree = "<group>";
@@ -181,8 +191,11 @@
 				185D9D4DA4101A8F032F2161 /* Info.plist */,
 				326C711FE321468430D83A5C /* TimerAttributes.swift */,
 				0B031301F8BD44A3277211DF /* TimerWidget.swift */,
+				AA1000000000000000000001 /* SharedTimerStore.swift */,
+				AA2000000000000000000002 /* TimerIntents.swift */,
+				AA3000000000000000000003 /* LockScreenWidgets.swift */,
+				AA5000000000000000000005 /* TimerActivity.entitlements */,
 			);
-			name = TimerActivity;
 			path = TimerActivity;
 			sourceTree = "<group>";
 		};
@@ -266,6 +279,14 @@
 				LastUpgradeCheck = 1510;
 				ORGANIZATIONNAME = "";
 				TargetAttributes = {
+					0C0576664A61B977D8B71216 = {
+						CreatedOnToolsVersion = 14.0;
+						SystemCapabilities = {
+							com.apple.ApplicationGroups = {
+								enabled = 1;
+							};
+						};
+					};
 					331C8080294A63A400263BE5 = {
 						CreatedOnToolsVersion = 14.0;
 						TestTargetID = 97C146ED1CF9000F007C117D;
@@ -273,6 +294,11 @@
 					97C146ED1CF9000F007C117D = {
 						CreatedOnToolsVersion = 7.3.1;
 						LastSwiftMigration = 1100;
+						SystemCapabilities = {
+							com.apple.ApplicationGroups = {
+								enabled = 1;
+							};
+						};
 					};
 				};
 			};
@@ -286,7 +312,7 @@
 			);
 			mainGroup = 97C146E51CF9000F007C117D;
 			packageReferences = (
-				781AD8BC2B33823900A9FFBB /* XCLocalSwiftPackageReference "FlutterGeneratedPluginSwiftPackage" */,
+				781AD8BC2B33823900A9FFBB /* XCLocalSwiftPackageReference "Flutter/ephemeral/Packages/FlutterGeneratedPluginSwiftPackage" */,
 			);
 			productRefGroup = 97C146EF1CF9000F007C117D /* Products */;
 			projectDirPath = "";
@@ -368,6 +394,9 @@
 			files = (
 				F1648842AF4AE8496A6F59C9 /* TimerAttributes.swift in Sources */,
 				E8F3B9B530D12D6205DDECB0 /* TimerWidget.swift in Sources */,
+				AB2000000000000000000002 /* SharedTimerStore.swift in Sources */,
+				AB3000000000000000000003 /* TimerIntents.swift in Sources */,
+				AB4000000000000000000004 /* LockScreenWidgets.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -387,6 +416,7 @@
 				1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */,
 				7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */,
 				4BBF2ACEFB95B80E803B1F92 /* TimerAttributes.swift in Sources */,
+				AB1000000000000000000001 /* SharedTimerStore.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -485,6 +515,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_ENTITLEMENTS = Runner/Runner.entitlements;
 				CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
 				DEVELOPMENT_TEAM = K42NVYMVYG;
 				ENABLE_BITCODE = NO;
@@ -553,13 +584,14 @@
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_ENTITLEMENTS = TimerActivity/TimerActivity.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = K42NVYMVYG;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = TimerActivity/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "JKGoingX Timer";
-				IPHONEOS_DEPLOYMENT_TARGET = 16.2;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				MARKETING_VERSION = 1.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.jkgoingx.jkgoingx.timer;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -576,13 +608,14 @@
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_ENTITLEMENTS = TimerActivity/TimerActivity.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = K42NVYMVYG;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = TimerActivity/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "JKGoingX Timer";
-				IPHONEOS_DEPLOYMENT_TARGET = 16.2;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				MARKETING_VERSION = 1.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.jkgoingx.jkgoingx.timer;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -713,6 +746,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_ENTITLEMENTS = Runner/Runner.entitlements;
 				CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
 				DEVELOPMENT_TEAM = K42NVYMVYG;
 				ENABLE_BITCODE = NO;
@@ -736,6 +770,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_ENTITLEMENTS = Runner/Runner.entitlements;
 				CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
 				DEVELOPMENT_TEAM = K42NVYMVYG;
 				ENABLE_BITCODE = NO;
@@ -757,13 +792,14 @@
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_ENTITLEMENTS = TimerActivity/TimerActivity.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = K42NVYMVYG;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = TimerActivity/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "JKGoingX Timer";
-				IPHONEOS_DEPLOYMENT_TARGET = 16.2;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				MARKETING_VERSION = 1.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.jkgoingx.jkgoingx.timer;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -820,7 +856,7 @@
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
-		781AD8BC2B33823900A9FFBB /* XCLocalSwiftPackageReference "FlutterGeneratedPluginSwiftPackage" */ = {
+		781AD8BC2B33823900A9FFBB /* XCLocalSwiftPackageReference "Flutter/ephemeral/Packages/FlutterGeneratedPluginSwiftPackage" */ = {
 			isa = XCLocalSwiftPackageReference;
 			relativePath = Flutter/ephemeral/Packages/FlutterGeneratedPluginSwiftPackage;
 		};

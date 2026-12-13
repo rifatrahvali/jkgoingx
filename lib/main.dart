@@ -20,7 +20,10 @@ void main() {
   );
   final service = DriftTimeTrackingService(database);
   if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
-    LiveActivitySync().start(service.watchAllTasks());
+    LiveActivitySync(
+      applyLockCommands: service.applyPendingLockScreenCommands,
+      loadCurrentTasks: () => service.watchAllTasks().first,
+    ).start(service.watchAllTasks());
   }
 
   runApp(JkGoingXApp(service: service, clock: const SystemClock()));

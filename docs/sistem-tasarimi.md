@@ -35,6 +35,12 @@ Uygulama açılışta etkin oturumu depodan okur. Hiçbir ağ çağrısı, bulut
 
 Zamanlar mutlak UTC anı olarak tutulur, yerel saate yalnızca gösterimde çevrilir. Düzenlenen bir oturumun bitişi başlangıçtan sonra ve en geç şimdi olmalıdır. Aralık başka bir görevdeki oturum dahil hiçbir oturumla çakışamaz. Bir oturumun bitişi diğerinin başlangıcına eşit olabilir. Cihaz saati elle geri alınmış ve bitiş başlangıçtan önceye düşmüşse kullanıcıya saatleri kontrol etmesi bildirilir; canlı sayaç bu durumda süreyi sessizce sıfır göstermek yerine uyarı durumunu belirtir. Saatin ileri alınması süreyi büyütebilir: 24 saati aşan bir oturum, kullanıcı ayrıca onaylamadan kaydedilemez; kullanıcı kaydı oturum detayından düzeltebilir. Okuma akışında tutarsız (geçmişe dönük veya ileride biten) kayıtlar maskelenmez, uyarı olarak işaretlenir.
 
+## iOS kilit ekranı etkileşimi
+
+Widget uzantısı (`TimerActivity`) ana uygulamadan ayrı süreçte çalıştığı için Drift veritabanına doğrudan yazmaz. İki target, `group.com.jkgoingx.jkgoingx` App Group'unu paylaşır: uzantı buraya çalışan oturum ve açık görevlerden oluşan anlık görünümü (snapshot) okur, her kilit ekranı işlemini benzersiz `commandId`, tip (`start`/`stop`), görev/oturum kimliği ve dokunma anındaki UTC zaman damgasıyla (`timestampUtcMs`) bekleyen komut kuyruğuna ekler. Tüm düğmeler `openAppWhenRun = false` ve `authenticationPolicy = .alwaysAllowed` kullandığından kilit ekranında Touch ID istenmez; Live Activity kartı ve Dynamic Island genişletilmiş görünümü Durdur, durdurulmuş durumda Devam Et/Kapat sunar; kilit ekranı widget'ı (`accessoryRectangular`/`accessoryCircular`, görev seçimi `WidgetConfigurationIntent` + `AppEntity`, seçim yoksa son görev) ve iOS 18 `ControlWidget` kapalıyken Başlatır.
+
+Kuyruk, uygulama canlıyken Darwin bildirimiyle, değilse açılışta/`resumed` olduğunda işlenir: komutlar `clock.now()` ile değil kayıtlı zaman damgalarıyla ve kronolojik sırayla, her biri (tek etkin oturum, çakışma ve 24 saat kuralı dahil) aynı seri yazma kuyruğunda ayrı işlem olarak uygulanır. Geçersiz/çakışan komut atlanıp loglanır; kuyruk işlenmeden veritabanı anlık görünümü iOS'a geri senkronize edilmez, böylece eski snapshot kilit ekranı durumunu ezemez. Onaylanan komutlar kuyruktan düşülür; geçici depolama hatasında komut bir sonraki çalıştırmaya kalır.
+
 ## Yerel veri sınırı
 
 - **iOS / macOS:** Uygulamanın özel `Application Support` alt klasörü kullanılır; yedekleme dışında tutma bayrağı (`NSURLIsExcludedFromBackupKey`) uygulanır.

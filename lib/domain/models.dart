@@ -62,12 +62,19 @@ class TaskSummary {
     required this.completedDuration,
     required this.activeSession,
     this.invalidSessionCount = 0,
+    this.lastActivityAtUtc,
   });
 
   final TaskItem task;
   final Topic? topic;
   final Duration completedDuration;
   final WorkSession? activeSession;
+
+  /// Most recent session activity for this task (latest finish, or the
+  /// running session's start), falling back to the task's creation time.
+  /// Lets lock-screen surfaces pick the most recently worked open task
+  /// without loading session history. Null in manually built summaries.
+  final DateTime? lastActivityAtUtc;
 
   /// Sessions stored in an inconsistent state (e.g. end before start, a
   /// future-dated end, or more than one active session). They are still

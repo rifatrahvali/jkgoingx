@@ -4,6 +4,7 @@ import 'package:drift/drift.dart';
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:jkgoingx/data/app_database.dart';
 import 'package:jkgoingx/domain/clock.dart';
+import 'package:jkgoingx/domain/lock_screen.dart';
 import 'package:jkgoingx/domain/models.dart';
 import 'package:jkgoingx/domain/time_tracking_service.dart';
 import 'package:uuid/uuid.dart';
@@ -116,6 +117,14 @@ ORDER BY t.created_at ASC, t.id ASC
         invalid++;
       }
       final completedAt = row.readNullable<int>('task_completed_at');
+      final activeStartedAt = row.readNullable<int>('active_started_at');
+      var lastActivityMs = readInt(row, 'task_created_at');
+      if (maxEnded != null && maxEnded > lastActivityMs) {
+        lastActivityMs = maxEnded;
+      }
+      if (activeStartedAt != null && activeStartedAt > lastActivityMs) {
+        lastActivityMs = activeStartedAt;
+      }
       return TaskSummary(
         task: TaskItem(
           id: taskId,
@@ -141,6 +150,7 @@ ORDER BY t.created_at ASC, t.id ASC
                 endedAtUtc: null,
               ),
         invalidSessionCount: invalid,
+        lastActivityAtUtc: _fromUtcMs(lastActivityMs),
       );
     }).toList();
     summaries.sort(_compareTaskSummaries);
@@ -301,86 +311,219 @@ ORDER BY t.created_at ASC, t.id ASC
 
   @override
   Future<WorkSession> startTask(String taskId) {
-    return _runInWriteTransaction(() async {
-      final task = await _requireTaskRow(taskId);
-      if (task.completedAt != null) {
-        throw const TimeTrackingException(
-          TimeTrackingErrorCode.taskAlreadyCompleted,
-          'Tamamlanan bir görevde sayaç başlatılamaz. Önce görevi yeniden açın.',
-        );
-      }
+    return _runInWriteTransaction(() => _startTaskAtMs(taskId, _nowUtcMs()));
+  }
 
-      final activeSessions = await _fetchActiveSessionRows();
-      if (activeSessions.isNotEmpty) {
-        throw const TimeTrackingException(
-          TimeTrackingErrorCode.activeSessionExists,
-          'Zaten devam eden bir oturum var. Yeni görev başlatmadan önce mevcut oturumu durdurun veya geçiş yapın.',
-        );
-      }
-
-      final nowMs = _nowUtcMs();
-      await _ensureStartDoesNotOverlapFinished(nowMs);
-      final id = _uuid.v4();
-      await _db
-          .into(_db.sessions)
-          .insert(
-            SessionsCompanion.insert(id: id, taskId: taskId, startedAt: nowMs),
-          );
-      return WorkSession(
-        id: id,
-        taskId: taskId,
-        startedAtUtc: _fromUtcMs(nowMs),
-        endedAtUtc: null,
+  /// Inserts a new active session starting at [startMs]. Must be called
+  /// inside a write transaction. Shared by [startTask] (clock time) and
+  /// lock-screen command application (recorded timestamp).
+  Future<WorkSession> _startTaskAtMs(
+    String taskId,
+    int startMs, {
+    String? sessionId,
+  }) async {
+    final task = await _requireTaskRow(taskId);
+    if (task.completedAt != null) {
+      throw const TimeTrackingException(
+        TimeTrackingErrorCode.taskAlreadyCompleted,
+        'Tamamlanan bir görevde sayaç başlatılamaz. Önce görevi yeniden açın.',
       );
-    });
+    }
+
+    final activeSessions = await _fetchActiveSessionRows();
+    if (activeSessions.isNotEmpty) {
+      throw const TimeTrackingException(
+        TimeTrackingErrorCode.activeSessionExists,
+        'Zaten devam eden bir oturum var. Yeni görev başlatmadan önce mevcut oturumu durdurun veya geçiş yapın.',
+      );
+    }
+
+    await _ensureStartDoesNotOverlapFinished(startMs);
+    final id = sessionId ?? _uuid.v4();
+    if (sessionId != null) {
+      final existing = await (_db.select(
+        _db.sessions,
+      )..where((s) => s.id.equals(sessionId))).getSingleOrNull();
+      if (existing != null) {
+        throw const TimeTrackingException(
+          TimeTrackingErrorCode.sessionOverlap,
+          'Kilit ekranı komutundaki oturum kimliği zaten kayıtlı.',
+        );
+      }
+    }
+    await _db
+        .into(_db.sessions)
+        .insert(
+          SessionsCompanion.insert(id: id, taskId: taskId, startedAt: startMs),
+        );
+    return WorkSession(
+      id: id,
+      taskId: taskId,
+      startedAtUtc: _fromUtcMs(startMs),
+      endedAtUtc: null,
+    );
+  }
+
+  /// Ends the active session at [stopMs]. Must be called inside a write
+  /// transaction. When [sessionId] is given, only that session may be
+  /// stopped; a mismatch is rejected so a stale lock-screen command cannot
+  /// stop an unrelated newer session.
+  Future<StopSessionResult> _stopActiveAtMs(
+    int stopMs, {
+    String? sessionId,
+    String? taskId,
+    bool confirmLongSession = false,
+  }) async {
+    final SessionRow active;
+    if (sessionId != null) {
+      final row = await (_db.select(
+        _db.sessions,
+      )..where((s) => s.id.equals(sessionId))).getSingleOrNull();
+      if (row == null || row.endedAt != null) {
+        throw const TimeTrackingException(
+          TimeTrackingErrorCode.noActiveSession,
+          'Durdurulacak etkin bir oturum bulunamadı.',
+        );
+      }
+      final activeSessions = await _fetchActiveSessionRows();
+      if (activeSessions.length > 1) {
+        throw const TimeTrackingException(
+          TimeTrackingErrorCode.storageFailure,
+          'Birden fazla etkin oturum algılandı. Kayıt bütünlüğü bozulmuş olabilir.',
+        );
+      }
+      active = row;
+    } else {
+      active = await _requireSingleActiveSessionRow(
+        noActiveMessage: 'Durdurulacak etkin bir oturum bulunamadı.',
+      );
+    }
+    if (taskId != null && active.taskId != taskId) {
+      throw const TimeTrackingException(
+        TimeTrackingErrorCode.noActiveSession,
+        'Komuttaki görev, etkin oturumla eşleşmiyor.',
+      );
+    }
+    _ensureNoClockSkew(startedAtMs: active.startedAt, endedAtMs: stopMs);
+    _ensureNotSuspiciouslyLong(
+      startedAtMs: active.startedAt,
+      endedAtMs: stopMs,
+      confirmed: confirmLongSession,
+    );
+
+    await (_db.update(_db.sessions)..where((s) => s.id.equals(active.id)))
+        .write(SessionsCompanion(endedAt: Value(stopMs)));
+
+    final taskSessions = await (_db.select(
+      _db.sessions,
+    )..where((s) => s.taskId.equals(active.taskId))).get();
+
+    var totalMs = 0;
+    for (final session in taskSessions) {
+      final endedAt = session.endedAt;
+      if (endedAt != null) {
+        final diff = endedAt - session.startedAt;
+        if (diff > 0) {
+          totalMs += diff;
+        }
+      }
+    }
+
+    final stoppedSession = WorkSession(
+      id: active.id,
+      taskId: active.taskId,
+      startedAtUtc: _fromUtcMs(active.startedAt),
+      endedAtUtc: _fromUtcMs(stopMs),
+    );
+    return StopSessionResult(
+      stoppedSession: stoppedSession,
+      addedDuration: Duration(milliseconds: stopMs - active.startedAt),
+      newTaskTotal: Duration(milliseconds: totalMs),
+    );
   }
 
   @override
   Future<StopSessionResult> stopActiveSession({
     bool confirmLongSession = false,
   }) {
-    return _runInWriteTransaction(() async {
-      final active = await _requireSingleActiveSessionRow(
-        noActiveMessage: 'Durdurulacak etkin bir oturum bulunamadı.',
-      );
-      final nowMs = _nowUtcMs();
-      _ensureNoClockSkew(startedAtMs: active.startedAt, endedAtMs: nowMs);
-      _ensureNotSuspiciouslyLong(
-        startedAtMs: active.startedAt,
-        endedAtMs: nowMs,
-        confirmed: confirmLongSession,
-      );
+    return _runInWriteTransaction(
+      () =>
+          _stopActiveAtMs(_nowUtcMs(), confirmLongSession: confirmLongSession),
+    );
+  }
 
-      await (_db.update(_db.sessions)..where((s) => s.id.equals(active.id)))
-          .write(SessionsCompanion(endedAt: Value(nowMs)));
-
-      final taskSessions = await (_db.select(
-        _db.sessions,
-      )..where((s) => s.taskId.equals(active.taskId))).get();
-
-      var totalMs = 0;
-      for (final session in taskSessions) {
-        final endedAt = session.endedAt;
-        if (endedAt != null) {
-          final diff = endedAt - session.startedAt;
-          if (diff > 0) {
-            totalMs += diff;
-          }
-        }
+  @override
+  Future<LockCommandProcessingResult> applyPendingLockScreenCommands(
+    List<PendingLockCommand> commands,
+  ) async {
+    if (commands.isEmpty) {
+      return const LockCommandProcessingResult();
+    }
+    // Deduplicate by command id (first occurrence wins) and process in
+    // chronological order of the recorded lock-screen timestamps, keeping
+    // the original queue order for commands sharing one timestamp. Each
+    // command runs in its own write-transaction through the same serial
+    // queue as in-app writes, so a failed/invalid command is skipped and
+    // logged without blocking the rest of the queue.
+    final seen = <String>{};
+    final indexed = <({int index, PendingLockCommand command})>[];
+    for (var i = 0; i < commands.length; i++) {
+      if (seen.add(commands[i].commandId)) {
+        indexed.add((index: i, command: commands[i]));
       }
-
-      final stoppedSession = WorkSession(
-        id: active.id,
-        taskId: active.taskId,
-        startedAtUtc: _fromUtcMs(active.startedAt),
-        endedAtUtc: _fromUtcMs(nowMs),
+    }
+    indexed.sort((a, b) {
+      final byTime = a.command.timestampUtcMs.compareTo(
+        b.command.timestampUtcMs,
       );
-      return StopSessionResult(
-        stoppedSession: stoppedSession,
-        addedDuration: Duration(milliseconds: nowMs - active.startedAt),
-        newTaskTotal: Duration(milliseconds: totalMs),
-      );
+      return byTime != 0 ? byTime : a.index.compareTo(b.index);
     });
+
+    final applied = <PendingLockCommand>[];
+    final skipped = <SkippedLockCommand>[];
+    for (final entry in indexed) {
+      final command = entry.command;
+      try {
+        if (command.type == PendingLockCommandType.start) {
+          final taskId = command.taskId;
+          if (taskId == null) {
+            throw const TimeTrackingException(
+              TimeTrackingErrorCode.notFound,
+              'Kilit ekranı başlatma komutunda görev belirtilmemiş.',
+            );
+          }
+          await _runInWriteTransaction(
+            () => _startTaskAtMs(
+              taskId,
+              command.timestampUtcMs,
+              sessionId: command.sessionId,
+            ),
+          );
+        } else {
+          await _runInWriteTransaction(
+            () => _stopActiveAtMs(
+              command.timestampUtcMs,
+              sessionId: command.sessionId,
+              taskId: command.taskId,
+            ),
+          );
+        }
+        applied.add(command);
+      } on TimeTrackingException catch (error) {
+        debugPrint(
+          'JKGoingX lock-screen command ${command.commandId} skipped: '
+          '${error.code} ${error.message}',
+        );
+        skipped.add(
+          SkippedLockCommand(
+            command: command,
+            code: error.code,
+            message: error.message,
+          ),
+        );
+      }
+    }
+    return LockCommandProcessingResult(applied: applied, skipped: skipped);
   }
 
   @override

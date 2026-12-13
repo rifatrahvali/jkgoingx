@@ -35,7 +35,7 @@ Kullanıcı ilk görevini yalnızca adını yazarak oluşturabilir. Konu seçmek
 JKGoingX’in temel sorusu “Bu işe bugüne kadar toplam ne kadar zaman ayırdım?” Kullanıcı oturumun ne zaman başlayıp biteceğine kendisi karar verir. Pomodoro ürün planında yer almıyor.
 
 - **Planlanan geliştirmeler** çoklu dil desteği, kullanıcının kendi verilerini dışa aktarabilmesi ve widget desteğidir. Bunlar için henüz bir teslim sırası belirlenmedi.
-- **iOS Live Activity** ilk sürümde yalnızca iOS'ta sunulur: çalışan sayaç kilit ekranında ve Dinamik Ada'da gösterilir. Diğer platformlarda kilit ekranı eşdeğeri yoktur; bu fark bilinçli bir platform paritesi sınırıdır.
+- **iOS Live Activity** ilk sürümde yalnızca iOS'ta sunulur: çalışan sayaç kilit ekranında ve Dinamik Ada'da gösterilir; sayaç kapalıyken kilit ekranı widget'ı ve iOS 18 denetim simgesi son görevi (veya seçili görevi) tek dokunuşla başlatır, çalışan sayaç kilit ekranından parmak izi istemeden durdurulabilir. Tüm kilit ekranı işlemleri dokunma anındaki UTC zaman damgasıyla kaydedilir ve uygulama açıldığında ya da öne geldiğinde Drift veritabanına kronolojik sırayla işlenir. Diğer platformlarda kilit ekranı eşdeğeri yoktur; bu fark bilinçli bir platform paritesi sınırıdır.
 - **Şimdilik bekleyenler** istatistik ve grafik ekranları, kullanıcı hesabı ve bulut senkronizasyonudur. Uygulama hesap gerektirmeden çalışır ve kayıtları cihazda tutar.
 - **MVP dışında kalan diğer özellikler** planlama takvimi, alt görevler, seriler, rozetler, bildirimler, ekip kullanımı ve sistem tepsisi entegrasyonudur.
 
